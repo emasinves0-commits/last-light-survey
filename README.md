@@ -10,6 +10,19 @@ You are the survey ship **SV Meridian**, alone in the Kestrel system with twelve
 and eight uncharted worlds. Chart them all, land the rover, strip the derelicts, and bring the
 chart home to Kestrel Anchorage before Sol 12 — on one tank of fuel at a time.
 
+## How to play
+
+Start in orbit aboard the SV Meridian and work the loop one world at a time: fly to an
+uncharted planet, hold range, and press E to complete a survey sweep that banks its traits
+and data. Open the star chart with M to plot your next course — the fuel-range ring shows how
+far your tank reaches, and anything beyond it is marked in red, so plan the refuel first —
+scoop Thistledown's skies, mine Pale Anvil's ice, or strip a derelict's fuel bladders —
+before you commit to a long leg. Press F to land and drive the rover across the surface,
+gathering named samples against the O2 clock, then lift off with the haul; when you find a
+dead ship, dock and gamble on one sealed compartment for fuel, ore, or a data core. Spend
+ore on refits with TAB, watch the hull against storms and Kestrel's heat, and bring the
+finished chart home to Kestrel Anchorage before Sol 12.
+
 ## How it plays
 
 - **Flight with drift and gravity.** Thrust is visible, momentum is real, and Kestrel and the
