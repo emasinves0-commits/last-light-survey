@@ -1,0 +1,454 @@
+// Last Light Survey — game loop and expedition state. Fly the SV Meridian,
+// chart eight worlds, land the rover, strip the derelicts, and bring the
+// chart home to Kestrel Anchorage before Sol 12.
+
+import { VIEW, EXPEDITION } from './config.js';
+import { buildWorld, placePlanets, nearestBody, chartedCount, distance, STATION } from './world.js';
+import { makeShip, flyShip, hazardRate, speedOf } from './ship.js';
+import { makeScanner, beginScan, advanceScan, surveyPayout, scanRange } from './scan.js';
+import { makeSurface, driveRover, samplePayout } from './surface.js';
+import { openSalvage, salvageCompartment } from './salvage.js';
+import { makeRefits, buyUpgrade } from './upgrades.js';
+import { makeInput, hitBox } from './input.js';
+import {
+  initAudio, setThrustLevel, scanPing, discoveryChime, sampleBlip,
+  alarmBuzz, landThud, scoopHum, uiClick,
+} from './audio.js';
+import {
+  drawBackdrop, drawStar, drawOrbitRings, drawPlanet, drawDerelict, drawStation,
+  drawStorm, drawShip, drawScanSweep, drawCourse, drawParticles,
+} from './render-space.js';
+import { drawSurface } from './render-surface.js';
+import {
+  drawHud, drawTargetPanel, drawLog, drawBanner, drawMinimap, drawFooter,
+  drawSurfaceHud, drawChart, drawSalvage, drawRefits, drawTitle, drawEnd,
+} from './render-ui.js';
+import { stageShot } from './shots.js';
+
+const canvas = document.getElementById('game');
+canvas.width = VIEW.width;
+canvas.height = VIEW.height;
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const input = makeInput(canvas);
+
+function freshState() {
+  return {
+    mode: 'title',
+    world: buildWorld(),
+    ship: makeShip(),
+    scanner: makeScanner(),
+    refits: makeRefits(),
+    surface: null,
+    salvage: null,
+    near: null,
+    waypoint: null,
+    log: [{ sol: 1, text: 'Meridian departed Kestrel Anchorage. 8 worlds uncharted.', kind: 'note' }],
+    banner: null,
+    sol: 1,
+    solTimer: 0,
+    time: 0,
+    particles: [],
+    samplesLanded: 0,
+    score: 0,
+    endTitle: '',
+    endLine: '',
+    hazardWarnedAt: -10,
+    scoopSoundAt: 0,
+    scanPingAt: 0,
+    chartTargets: [],
+    salvageButtons: [],
+    refitButtons: [],
+    shotMode: false,
+    camera: { x: STATION.x, y: STATION.y },
+  };
+}
+
+let state = freshState();
+const shotName = new URLSearchParams(window.location.search).get('shot');
+if (shotName) stageShot(shotName, state);
+
+function addLog(text, kind = 'note') {
+  state.log.push({ sol: state.sol, text, kind });
+  if (state.log.length > 40) state.log.shift();
+  statusEl.textContent = text;
+}
+
+function showBanner(text) {
+  state.banner = { text, until: state.time + 3.4 };
+}
+
+function burst(x, y, color, count = 22) {
+  for (let i = 0; i < count; i += 1) {
+    const a = Math.random() * Math.PI * 2;
+    const speed = 30 + Math.random() * 130;
+    state.particles.push({
+      x, y,
+      vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
+      r: 1.6 + Math.random() * 2.6, a: 0.9, color,
+    });
+  }
+}
+
+function computeScore(won) {
+  const s = state.ship;
+  return s.data + s.ore * 2 + state.samplesLanded * 15
+    + chartedCount(state.world) * 40
+    + state.world.derelicts.filter((d) => d.salvaged).length * 25
+    + (won ? (EXPEDITION.sols - state.sol) * 30 + 100 : 0);
+}
+
+function endExpedition(won, title, line) {
+  state.mode = won ? 'win' : 'over';
+  state.endTitle = title;
+  state.endLine = line;
+  state.score = computeScore(won);
+  setThrustLevel(0);
+}
+
+function landOn(planet) {
+  state.surface = makeSurface(planet, state.refits.o2Bonus);
+  planet.landed = true;
+  state.mode = 'surface';
+  landThud();
+  showBanner(`${planet.name.toUpperCase()} SURFACE — GATHER ${planet.sample.toUpperCase()}`);
+  addLog(`Lander down on ${planet.name}. Rover rolling.`, 'note');
+}
+
+function liftoff(paidOut) {
+  const surface = state.surface;
+  const planet = surface.planet;
+  if (paidOut && surface.carried > 0) {
+    const pay = samplePayout(planet);
+    const ore = pay.ore * surface.carried;
+    const data = pay.data * surface.carried;
+    const fuel = pay.fuel * surface.carried;
+    state.ship.ore += ore;
+    state.ship.data += data;
+    if (fuel > 0) state.ship.fuel = Math.min(state.ship.fuelMax, state.ship.fuel + fuel);
+    state.samplesLanded += surface.carried;
+    showBanner(`${surface.carried} ${planet.sample.toUpperCase()} ABOARD — +${ore} ORE · +${data} DATA${fuel ? ` · +${fuel} FUEL` : ''}`);
+    addLog(`${planet.name}: ${surface.carried} ${planet.sample} landed. +${ore} ore, +${data} data${fuel ? `, +${fuel} fuel` : ''}.`, 'find');
+    discoveryChime();
+  } else if (!paidOut) {
+    state.ship.hull -= 12;
+    showBanner('O2 OUT — EMERGENCY LIFTOFF, SAMPLES LOST');
+    addLog(`${planet.name}: O2 ran out. Emergency liftoff, samples lost, hull -12.`, 'warn');
+    alarmBuzz();
+  } else {
+    addLog(`Lifted off ${planet.name} empty-handed.`, 'note');
+  }
+  state.surface = null;
+  state.mode = 'space';
+}
+
+function updateSpace(dt) {
+  const { ship, world } = state;
+  placePlanets(world, dt);
+  state.near = nearestBody(world, ship, 900);
+
+  const flight = input.flight();
+  const events = flyShip(ship, world, flight, dt);
+  setThrustLevel(ship.thrusting ? (ship.boosting ? 1 : 0.55) : 0);
+  if (events.includes('stranded')) {
+    endExpedition(false, 'ADRIFT', 'No fuel, no way home. The chart ends where the drift began.');
+    return;
+  }
+
+  const hazard = hazardRate(ship, world, state.refits.plated);
+  if (hazard.rate > 0) {
+    ship.hull -= hazard.rate * dt;
+    ship.shake = Math.max(ship.shake, 0.3);
+    if (state.time - state.hazardWarnedAt > 6) {
+      state.hazardWarnedAt = state.time;
+      addLog(`${hazard.why} chewing the hull. Fly clear.`, 'warn');
+      alarmBuzz();
+    }
+  }
+  if (ship.scoop && state.time - state.scoopSoundAt > 1.2) {
+    state.scoopSoundAt = state.time;
+    scoopHum();
+  }
+  if (ship.hull <= 0) {
+    ship.hull = 0;
+    burst(ship.x, ship.y, '#ff7a6b', 40);
+    endExpedition(false, 'HULL BREACH', 'The Meridian breaks up in the dark between worlds.');
+    return;
+  }
+
+  if (input.tapped('e')) {
+    if (beginScan(state.scanner, state.near)) scanPing(0);
+    else if (state.near && state.near.type === 'planet' && !state.near.body.charted) {
+      showBanner(`TOO FAR TO SCAN — CLOSE TO ${scanRange(state.scanner)}`);
+    }
+  }
+  const scanResult = advanceScan(state.scanner, ship, state.near, dt);
+  if (state.scanner.active && state.time - state.scanPingAt > 0.28) {
+    state.scanPingAt = state.time;
+    scanPing(state.scanner.progress);
+  }
+  if (scanResult && scanResult.kind === 'charted') {
+    const planet = scanResult.planet;
+    planet.charted = true;
+    const payout = surveyPayout(planet);
+    ship.data += payout;
+    burst(planet.x, planet.y, '#ffc857', 30);
+    discoveryChime();
+    showBanner(`CHARTED ${planet.name.toUpperCase()} — +${payout} DATA · ${planet.traits[0].toUpperCase()}`);
+    addLog(`Charted ${planet.name} (${planet.kind}): ${planet.traits.join(', ')} — +${payout} data.`, 'find');
+    if (planet.traits.includes('old beacon')) {
+      addLog('The beacon still pings — a derelict course is marked on the chart.', 'find');
+    }
+  } else if (scanResult && scanResult.kind === 'lost') {
+    showBanner('SCAN LOST — HOLD RANGE');
+  }
+
+  if (input.tapped('f') && state.near) {
+    const near = state.near;
+    if (near.type === 'planet' && near.body.charted && near.dist < EXPEDITION.landRange + 80) {
+      if (near.body.landable) landOn(near.body);
+      else showBanner('THISTLEDOWN HAS NO SURFACE — SCOOP HER SKIES');
+    } else if (near.type === 'planet' && !near.body.charted) {
+      showBanner('SCAN IT FIRST — E');
+    } else if (near.type === 'derelict' && near.dist < EXPEDITION.dockRange + 80) {
+      if (near.body.salvaged) showBanner('ALREADY STRIPPED');
+      else {
+        state.salvage = openSalvage(near.body);
+        state.mode = 'salvage';
+        uiClick();
+      }
+    } else if (near.type === 'station' && near.dist < EXPEDITION.dockRange + 80) {
+      if (chartedCount(world) >= 8) {
+        endExpedition(true, '', `Eight worlds charted and home by Sol ${state.sol}. The Kestrel chart is yours.`);
+      } else {
+        showBanner(`${8 - chartedCount(world)} WORLDS STILL UNCHARTED`);
+        addLog('Anchorage: the chart is not finished. Back out there.', 'note');
+      }
+    }
+  }
+
+  if (input.mouse.clicked) {
+    const wx = input.mouse.x - VIEW.width / 2 + state.camera.x;
+    const wy = input.mouse.y - VIEW.height / 2 + state.camera.y;
+    let label = 'course';
+    let best = 220;
+    for (const planet of world.planets) {
+      const d = Math.hypot(planet.x - wx, planet.y - wy);
+      if (d < best) { best = d; label = planet.name; state.waypoint = { x: planet.x, y: planet.y, label }; }
+    }
+    if (best === 220) state.waypoint = { x: wx, y: wy, label };
+    uiClick();
+  }
+
+  if (input.tapped('m')) { state.mode = 'chart'; uiClick(); }
+  if (input.tapped('tab')) { state.mode = 'refits'; uiClick(); }
+
+  state.solTimer += dt;
+  if (state.solTimer >= EXPEDITION.solSeconds) {
+    state.solTimer = 0;
+    state.sol += 1;
+    if (state.sol > EXPEDITION.sols) {
+      endExpedition(false, 'THE WINDOW CLOSES', 'Sol 12 ends. The survey window shuts with the chart unfinished.');
+      return;
+    }
+    showBanner(`SOL ${state.sol} — ${EXPEDITION.sols - state.sol} SOLS LEFT`);
+    addLog(`Sol ${state.sol} begins. ${EXPEDITION.sols - state.sol} sols of window left.`, 'note');
+  }
+}
+
+function updateSurface(dt) {
+  const surface = state.surface;
+  const events = driveRover(surface, input.rover(), dt, state.refits.jumpBonus);
+  for (const event of events) {
+    if (event === 'sample') {
+      sampleBlip();
+      showBanner(`${surface.planet.sample.toUpperCase()} SECURED — ${surface.carried} ABOARD ROVER`);
+    } else if (event === 'hazard') {
+      if (state.time - state.hazardWarnedAt > 1.5) {
+        state.hazardWarnedAt = state.time;
+        state.ship.hull -= 3;
+        alarmBuzz();
+        showBanner('HAZARD CONTACT — HULL -3 · JUMP IT');
+      }
+    } else if (event === 'o2-out') {
+      liftoff(false);
+      return;
+    }
+  }
+  if (input.tapped('f')) {
+    if (Math.abs(surface.rover.x - surface.landerX) < 70) liftoff(true);
+    else showBanner('RETURN TO THE LANDER TO LIFT OFF');
+  }
+  if (state.ship.hull <= 0) {
+    endExpedition(false, 'HULL BREACH', 'The lander never lifts. The surface keeps its samples.');
+  }
+}
+
+function updateSalvage() {
+  const salvage = state.salvage;
+  if (salvage.picked === -1) {
+    for (let i = 0; i < 3; i += 1) {
+      if (input.tapped(String(i + 1))) pickCompartment(i);
+    }
+    if (input.mouse.clicked) {
+      for (const button of state.salvageButtons) {
+        if (hitBox(input.mouse, button.x, button.y, button.w, button.h)) pickCompartment(button.index);
+      }
+    }
+  } else if (input.tapped('f') || input.tapped('escape') || input.mouse.clicked) {
+    state.salvage = null;
+    state.mode = 'space';
+    uiClick();
+  }
+}
+
+function pickCompartment(index) {
+  const line = salvageCompartment(state.ship, state.salvage, index);
+  if (!line) return;
+  addLog(line, state.salvage.result.kind === 'trap' ? 'warn' : 'find');
+  if (state.salvage.result.kind === 'trap') alarmBuzz();
+  else discoveryChime();
+  burst(state.ship.x, state.ship.y, '#ffc857', 18);
+  if (state.ship.hull <= 0) endExpedition(false, 'HULL BREACH', 'The compartment blows, and takes the Meridian with it.');
+}
+
+function updateChart() {
+  if (input.tapped('m') || input.tapped('escape')) { state.mode = 'space'; return; }
+  if (input.mouse.clicked) {
+    for (const target of state.chartTargets) {
+      if (Math.hypot(input.mouse.x - target.x, input.mouse.y - target.y) < 22) {
+        state.waypoint = { x: target.planet.x, y: target.planet.y, label: target.planet.name };
+        addLog(`Course plotted for ${target.planet.name}.`, 'note');
+        state.mode = 'space';
+        uiClick();
+        return;
+      }
+    }
+  }
+}
+
+function updateRefits() {
+  if (input.tapped('tab') || input.tapped('escape')) { state.mode = 'space'; return; }
+  if (input.mouse.clicked) {
+    for (const button of state.refitButtons) {
+      if (hitBox(input.mouse, button.x, button.y, button.w, button.h)) {
+        const line = buyUpgrade(state.ship, state.scanner, state.refits, button.id);
+        if (line) { addLog(line, 'find'); discoveryChime(); }
+        else alarmBuzz();
+      }
+    }
+  }
+}
+
+function updateParticles(dt) {
+  for (const particle of state.particles) {
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+    particle.vx *= Math.exp(-1.2 * dt);
+    particle.vy *= Math.exp(-1.2 * dt);
+    particle.a -= dt * 0.55;
+  }
+  state.particles = state.particles.filter((p) => p.a > 0);
+}
+
+function updateCamera(dt) {
+  const ship = state.ship;
+  const lookX = ship.x + ship.vx * 0.35;
+  const lookY = ship.y + ship.vy * 0.35;
+  const blend = 1 - Math.exp(-3.2 * dt);
+  state.camera.x += (lookX - state.camera.x) * blend;
+  state.camera.y += (lookY - state.camera.y) * blend;
+  if (ship.shake > 0) {
+    state.camera.x += (Math.random() - 0.5) * ship.shake * 14;
+    state.camera.y += (Math.random() - 0.5) * ship.shake * 14;
+  }
+}
+
+function drawSpace() {
+  drawBackdrop(ctx, state.camera, state.time);
+  drawOrbitRings(ctx, state.camera, state.world);
+  drawStorm(ctx, state.camera, state.world, state.time);
+  drawStar(ctx, state.camera, state.time);
+  drawStation(ctx, state.camera, state.time, state.near && state.near.type === 'station');
+  for (const derelict of state.world.derelicts) {
+    drawDerelict(ctx, state.camera, derelict, state.time, state.near && state.near.body === derelict);
+  }
+  for (const planet of state.world.planets) {
+    drawPlanet(ctx, state.camera, planet, state.time, state.near && state.near.body === planet);
+  }
+  drawCourse(ctx, state.camera, state.ship, state.waypoint);
+  drawParticles(ctx, state.camera, state.particles);
+  drawShip(ctx, state.camera, state.ship, state.time);
+  drawScanSweep(ctx, state.camera, state.scanner, state.ship, state.time);
+}
+
+function draw() {
+  const overlay = state.mode === 'chart' || state.mode === 'salvage' || state.mode === 'refits';
+  if (state.mode === 'surface' && state.surface) {
+    drawSurface(ctx, state.surface, state.time);
+    drawSurfaceHud(ctx, state);
+  } else {
+    drawSpace();
+    drawHud(ctx, state);
+    if (!overlay) {
+      drawTargetPanel(ctx, state);
+      drawMinimap(ctx, state);
+    }
+  }
+  if (!overlay) drawLog(ctx, state);
+  drawBanner(ctx, state);
+  if (!overlay) drawFooter(ctx, state);
+  if (state.mode === 'chart') drawChart(ctx, state);
+  if (state.mode === 'salvage' && state.salvage) drawSalvage(ctx, state);
+  if (state.mode === 'refits') drawRefits(ctx, state);
+  if (state.mode === 'title') drawTitle(ctx, state);
+  if (state.mode === 'win' || state.mode === 'over') drawEnd(ctx, state);
+}
+
+let lastTimestamp = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.033, (now - lastTimestamp) / 1000);
+  lastTimestamp = now;
+  state.time += dt;
+
+  if (!state.shotMode) {
+    if (state.mode === 'title') {
+      placePlanets(state.world, dt * 0.4);
+      state.camera.x += (state.ship.x + 160 - state.camera.x) * dt * 0.6;
+      state.camera.y += (state.ship.y - state.camera.y) * dt * 0.6;
+      if (input.tapped('enter') || input.mouse.clicked) {
+        initAudio();
+        state.mode = 'space';
+        uiClick();
+        showBanner('CHART 8 WORLDS — HOME BY SOL 12');
+      }
+    } else if (state.mode === 'space') {
+      initAudio();
+      updateSpace(dt);
+      updateCamera(dt);
+    } else if (state.mode === 'surface') {
+      updateSurface(dt);
+    } else if (state.mode === 'salvage') {
+      updateSalvage();
+      updateCamera(dt);
+    } else if (state.mode === 'chart') {
+      updateChart();
+    } else if (state.mode === 'refits') {
+      updateRefits();
+    } else if (state.mode === 'win' || state.mode === 'over') {
+      if (input.tapped('enter')) {
+        state = freshState();
+      }
+    }
+    updateParticles(dt);
+  } else {
+    const offset = state.shotCameraOffset || { x: 0, y: 0 };
+    state.camera.x = state.ship.x + offset.x;
+    state.camera.y = state.ship.y + offset.y;
+  }
+
+  draw();
+  input.endFrame();
+}
+requestAnimationFrame(frame);
