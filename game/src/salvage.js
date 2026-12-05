@@ -17,6 +17,7 @@ export function salvageCompartment(ship, salvage, index) {
   else if (compartment.kind === 'data') ship.data += compartment.amount;
   else if (compartment.kind === 'hull') ship.hull = Math.min(ship.hullMax, ship.hull + compartment.amount);
   else if (compartment.kind === 'trap') { ship.hull -= compartment.amount; ship.shake = 1; }
+  else if (compartment.kind === 'artifact') ship.artifacts.push(salvage.derelict.artifact);
   salvage.result = compartment;
   return `${salvage.derelict.name}: ${compartment.text}`;
 }
