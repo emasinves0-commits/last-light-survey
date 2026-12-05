@@ -5,7 +5,8 @@
 import { VIEW, EXPEDITION } from './config.js';
 import { buildWorld, placePlanets, nearestBody, chartedCount, distance, STATION } from './world.js';
 import { makeShip, flyShip, hazardRate, speedOf } from './ship.js';
-import { makeScanner, beginScan, advanceScan, surveyPayout, scanRange } from './scan.js';
+import { makeScanner, beginScan, advanceScan, surveyPayout, verifyPayout, scanRange } from './scan.js';
+import { makeRival, updateRival, rivalHearsSweep, raceCount, raceScore } from './rival.js';
 import { makeSurface, driveRover, samplePayout } from './surface.js';
 import { openSalvage, salvageCompartment } from './salvage.js';
 import { makeRefits, buyUpgrade } from './upgrades.js';
@@ -20,7 +21,7 @@ import {
 import {
   drawBackdrop, drawStar, drawOrbitRings, drawPlanet, drawDerelict, drawStation,
   drawStorm, drawShip, drawScanSweep, drawCourse, drawRouteCourse,
-  drawSlingshotPreview, drawParticles,
+  drawSlingshotPreview, drawParticles, drawRival,
 } from './render-space.js';
 import { drawSurface } from './render-surface.js';
 import {
@@ -47,6 +48,7 @@ function freshState() {
     orders: makeOrders(world),
     route: makeRoute(),
     sling: makeSlingshot(),
+    rival: makeRival(),
     samplesByType: {},
     surface: null,
     salvage: null,
@@ -102,11 +104,28 @@ function burst(x, y, color, count = 22) {
 
 function computeScore(won) {
   const s = state.ship;
+  const race = raceCount(state.world);
+  const verified = state.world.planets.filter((p) => p.verified).length;
   return s.data + s.ore * 2 + state.samplesLanded * 15
-    + chartedCount(state.world) * 40
+    + race.yours * 40 + verified * 15 + raceScore(state.world)
     + state.world.derelicts.filter((d) => d.salvaged).length * 25
     + ordersScore(state.orders) + s.artifacts.length * 30
     + (won ? (EXPEDITION.sols - state.sol) * 30 + 100 : 0);
+}
+
+/** Vane keeps flying while the Meridian lands, plans and salvages. */
+function tickRival(dt) {
+  for (const event of updateRival(state.rival, state.world, dt, state.time)) {
+    if (event.kind === 'filed') {
+      const planet = event.planet;
+      showBanner(`VANE FILED ${planet.name.toUpperCase()} FIRST — HER FLAG, HALF DATA FOR YOU`);
+      addLog(`Vane charted ${planet.name} (${planet.kind}) before us. Verify her chart for half data; samples still pay full.`, 'warn');
+      alarmBuzz();
+      announceOrders(refreshOrders(state));
+    } else if (event.kind === 'retarget' && state.time - state.rival.heardAt < 1) {
+      addLog(`Vane swings for ${event.planet.name} (${event.planet.value} data). The race is on.`, 'warn');
+    }
+  }
 }
 
 /** Banner and log every order line an event just produced. */
@@ -213,8 +232,17 @@ function updateSpace(dt) {
   }
 
   if (input.tapped('e')) {
-    if (beginScan(state.scanner, state.near)) scanPing(0);
-    else if (state.near && state.near.type === 'planet' && !state.near.body.charted) {
+    if (beginScan(state.scanner, state.near)) {
+      scanPing(0);
+      // The sweep carries: Vane hears it, surges, and may race this world.
+      const heard = rivalHearsSweep(state.rival, world, state.scanner.target, state.time);
+      if (heard.kind === 'races-you') {
+        showBanner(`YOUR SWEEP CARRIES — VANE IS RACING YOU TO ${heard.planet.name.toUpperCase()}`);
+        addLog(`Sweep fired on ${heard.planet.name}. Vane heard it — she is burning this way. Finish the scan or she files it.`, 'warn');
+      } else if (heard.planet) {
+        addLog(`Sweep fired. Vane heard it and surges for ${heard.planet.name}.`, 'warn');
+      }
+    } else if (state.near && state.near.type === 'planet' && !state.near.body.charted) {
       showBanner(`TOO FAR TO SCAN — CLOSE TO ${scanRange(state.scanner)}`);
     }
   }
@@ -225,19 +253,36 @@ function updateSpace(dt) {
   }
   if (scanResult && scanResult.kind === 'charted') {
     const planet = scanResult.planet;
-    planet.charted = true;
-    const payout = surveyPayout(planet);
-    ship.data += payout;
-    burst(planet.x, planet.y, '#ffc857', 30);
-    discoveryChime();
-    showBanner(`CHARTED ${planet.name.toUpperCase()} — +${payout} DATA · ${planet.traits[0].toUpperCase()}`);
-    addLog(`Charted ${planet.name} (${planet.kind}): ${planet.traits.join(', ')} — +${payout} data.`, 'find');
-    if (planet.traits.includes('old beacon')) {
-      addLog('The beacon still pings — a derelict course is marked on the chart.', 'find');
+    if (planet.chartedBy === 'vane') {
+      // Verifying Vane's chart: half data, traits confirmed, samples full.
+      planet.verified = true;
+      const payout = verifyPayout(planet);
+      ship.data += payout;
+      burst(planet.x, planet.y, '#ff7a6b', 22);
+      discoveryChime();
+      showBanner(`VERIFIED VANE'S CHART — ${planet.name.toUpperCase()} +${payout} DATA (HALF)`);
+      addLog(`Verified ${planet.name}: ${planet.traits.join(', ')} — +${payout} data. Her flag, our landing rights.`, 'find');
+      announceOrders(refreshOrders(state));
+    } else {
+      planet.charted = true;
+      planet.chartedBy = 'you';
+      const payout = surveyPayout(planet);
+      ship.data += payout;
+      burst(planet.x, planet.y, '#ffc857', 30);
+      discoveryChime();
+      const race = raceCount(world);
+      showBanner(`CHARTED ${planet.name.toUpperCase()} — +${payout} DATA · RACE YOU ${race.yours} · VANE ${race.vanes}`);
+      addLog(`Charted ${planet.name} (${planet.kind}): ${planet.traits.join(', ')} — +${payout} data. Chart race: you ${race.yours}, Vane ${race.vanes}, ${race.dark} dark.`, 'find');
+      if (planet.traits.includes('old beacon')) {
+        addLog('The beacon still pings — a derelict course is marked on the chart.', 'find');
+      }
+      announceOrders(refreshOrders(state));
     }
-    announceOrders(refreshOrders(state));
   } else if (scanResult && scanResult.kind === 'lost') {
     showBanner('SCAN LOST — HOLD RANGE');
+    if (state.rival.target) {
+      addLog(`Scan broken off. Vane keeps burning for ${state.rival.target.name} — an unfinished sweep is her invitation.`, 'warn');
+    }
   }
 
   if (input.tapped('f') && state.near) {
@@ -258,7 +303,10 @@ function updateSpace(dt) {
       const paid = deliverOrders(state);
       if (paid.length) announceOrders(paid);
       if (chartedCount(world) >= 8) {
-        endExpedition(true, '', `Eight worlds charted and home by Sol ${state.sol}. The Kestrel chart is yours.`);
+        const race = raceCount(world);
+        endExpedition(true, '', race.yours > race.vanes
+          ? `Eight worlds charted, home by Sol ${state.sol} — and the chart race is yours, ${race.yours} to Vane's ${race.vanes}.`
+          : `Eight worlds charted and home by Sol ${state.sol}. Vane filed ${race.vanes} to your ${race.yours} — her chart, your landing rights.`);
       } else {
         showBanner(`${8 - chartedCount(world)} WORLDS STILL UNCHARTED`);
         addLog('Anchorage: the chart is not finished. Back out there.', 'note');
@@ -435,6 +483,7 @@ function drawSpace() {
   for (const planet of state.world.planets) {
     drawPlanet(ctx, state.camera, planet, state.time, state.near && state.near.body === planet);
   }
+  drawRival(ctx, state.camera, state.rival, state.time);
   if (state.route.stops.length) drawRouteCourse(ctx, state.camera, state.ship, state.route);
   else drawCourse(ctx, state.camera, state.ship, state.waypoint);
   drawParticles(ctx, state.camera, state.particles);
@@ -503,6 +552,8 @@ function frame(now) {
         state = freshState();
       }
     }
+    // Vane flies through landings, chart planning and salvage alike.
+    if (['space', 'surface', 'chart', 'salvage', 'refits'].includes(state.mode)) tickRival(dt);
     updateParticles(dt);
   } else {
     const offset = state.shotCameraOffset || { x: 0, y: 0 };
