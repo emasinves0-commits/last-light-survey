@@ -42,6 +42,8 @@ export function buildWorld() {
     angle: rngRange(rng, 0, Math.PI * 2),
     x: 0, y: 0,
     charted: false,
+    chartedBy: null, // 'you' once the Meridian files it, 'vane' if she files first
+    verified: false, // player re-scan of a Vane-filed world (pays half data)
     landed: false,
     samplesTaken: 0,
     featureSeed: Math.floor(rng() * 1e9),
