@@ -34,8 +34,14 @@ export function advanceScan(scanner, ship, near, dt) {
   return null;
 }
 
+/** A world can be scanned while dark, or once more to verify Vane's chart. */
+export function scannable(planet) {
+  if (!planet.charted) return true;
+  return planet.chartedBy === 'vane' && !planet.verified;
+}
+
 export function beginScan(scanner, near) {
-  if (!near || near.type !== 'planet' || near.body.charted) return false;
+  if (!near || near.type !== 'planet' || !scannable(near.body)) return false;
   if (near.dist > scanRange(scanner)) return false;
   scanner.target = near.body;
   scanner.progress = 0;
@@ -65,4 +71,9 @@ export function traitAdvice(planet) {
 /** Data a scan banks, with the far worlds paying for the fuel it took to reach them. */
 export function surveyPayout(planet) {
   return planet.value;
+}
+
+/** Verifying a chart Vane filed first pays half — her flag, your fuel. */
+export function verifyPayout(planet) {
+  return Math.floor(planet.value / 2);
 }
