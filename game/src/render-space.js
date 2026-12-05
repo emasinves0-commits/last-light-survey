@@ -282,14 +282,105 @@ export function drawPlanet(ctx, camera, planet, time, targeted) {
       ctx.stroke();
     }
   }
-  ctx.fillStyle = planet.charted ? PALETTE.gold : PALETTE.ink;
+  const vanes = planet.chartedBy === 'vane';
+  ctx.fillStyle = vanes ? PALETTE.coral : planet.charted ? PALETTE.gold : PALETTE.ink;
   ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(planet.charted ? `${planet.name} ✓` : planet.name, p.x, p.y + r + 22);
+  ctx.fillText(vanes ? `${planet.name} ⚑` : planet.charted ? `${planet.name} ✓` : planet.name, p.x, p.y + r + 22);
+  ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
   if (!planet.charted) {
     ctx.fillStyle = PALETTE.faint;
-    ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
     ctx.fillText('uncharted', p.x, p.y + r + 37);
+  } else if (vanes && !planet.verified) {
+    ctx.fillStyle = PALETTE.coral;
+    ctx.fillText("Vane's — verify for half data", p.x, p.y + r + 37);
+  } else if (vanes) {
+    ctx.fillStyle = PALETTE.faint;
+    ctx.fillText("Vane's chart, verified", p.x, p.y + r + 37);
+  }
+}
+
+/** Captain Vane's Pale Ledger: a coral dart with a burning trail, her
+ *  dashed course to her target, and a scan arc while she files a world. */
+export function drawRival(ctx, camera, rival, time) {
+  if (!rival) return;
+  const p = toScreen(camera, rival.x, rival.y);
+  if (rival.target) {
+    const t = toScreen(camera, rival.target.x, rival.target.y);
+    ctx.strokeStyle = 'rgba(255,122,107,0.55)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -time * 26;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(t.x, t.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (p.x < -200 || p.y < -200 || p.x > VIEW.width + 200 || p.y > VIEW.height + 200) return;
+  ctx.strokeStyle = 'rgba(255,122,107,0.4)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  rival.trail.forEach((point, i) => {
+    const tp = toScreen(camera, point.x, point.y);
+    if (i === 0) ctx.moveTo(tp.x, tp.y); else ctx.lineTo(tp.x, tp.y);
+  });
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(rival.angle);
+  ctx.scale(1.28, 1.28);
+  const flicker = 0.8 + 0.3 * Math.sin(time * 41);
+  const surge = time < rival.surgeUntil;
+  const len = (surge ? 46 : 30) * flicker;
+  const plume = ctx.createLinearGradient(-12, 0, -12 - len, 0);
+  plume.addColorStop(0, 'rgba(255,210,170,0.95)');
+  plume.addColorStop(0.4, 'rgba(255,122,107,0.65)');
+  plume.addColorStop(1, 'rgba(255,122,107,0)');
+  ctx.fillStyle = plume;
+  ctx.beginPath();
+  ctx.moveTo(-11, -4);
+  ctx.lineTo(-12 - len, 0);
+  ctx.lineTo(-11, 4);
+  ctx.closePath();
+  ctx.fill();
+  const hull = ctx.createLinearGradient(-14, -7, 20, 7);
+  hull.addColorStop(0, '#7c2d24');
+  hull.addColorStop(0.5, '#c9503f');
+  hull.addColorStop(1, '#5e2019');
+  ctx.fillStyle = hull;
+  ctx.beginPath();
+  ctx.moveTo(24, 0);
+  ctx.lineTo(2, -6);
+  ctx.lineTo(-14, -11);
+  ctx.lineTo(-9, 0);
+  ctx.lineTo(-14, 11);
+  ctx.lineTo(2, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(60,10,5,0.7)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd9a0';
+  ctx.beginPath();
+  ctx.ellipse(9, 0, 5.5, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  if (rival.mode === 'scan' && rival.target) {
+    const t = toScreen(camera, rival.target.x, rival.target.y);
+    ctx.strokeStyle = 'rgba(255,122,107,0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, rival.target.radius + 16, -Math.PI / 2, -Math.PI / 2 + rival.scanProgress * Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = PALETTE.coral;
+  ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('VANE · PALE LEDGER', p.x, p.y - 26);
+  if (rival.mode === 'scan') {
+    ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`filing ${Math.round(rival.scanProgress * 100)}%`, p.x, p.y + 30);
   }
 }
 
