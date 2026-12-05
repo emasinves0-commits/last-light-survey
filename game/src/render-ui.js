@@ -6,6 +6,8 @@ import { VIEW, PALETTE, FONT, UPGRADES, EXPEDITION } from './config.js';
 import { STAR, STATION, chartedCount, distance } from './world.js';
 import { traitAdvice } from './scan.js';
 import { fuelRangePixels, speedOf } from './ship.js';
+import { orderGlyph, openOrderCount } from './contracts.js';
+import { routeLegs, routeVerdict } from './route.js';
 
 export function panel(ctx, x, y, w, h) {
   ctx.fillStyle = PALETTE.panel;
@@ -128,6 +130,41 @@ export function drawTargetPanel(ctx, state) {
   }
 }
 
+/** Anchorage orders, top right: three contracts that bend the route. */
+export function drawOrders(ctx, state) {
+  const x = VIEW.width - 296;
+  const y = 66;
+  panel(ctx, x, y, 284, 172);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = PALETTE.gold;
+  ctx.font = FONT.tiny;
+  ctx.fillText(`ANCHORAGE ORDERS · ${openOrderCount(state.orders)} OPEN`, x + 14, y + 22);
+  state.orders.forEach((order, i) => {
+    const oy = y + 48 + i * 42;
+    ctx.font = FONT.head;
+    ctx.fillStyle = order.state === 'paid' ? PALETTE.mint : order.state === 'ready' ? PALETTE.gold : PALETTE.ink;
+    ctx.fillText(orderGlyph(order), x + 14, oy);
+    ctx.font = FONT.small;
+    ctx.fillStyle = order.state === 'paid' ? PALETTE.faint : PALETTE.ink;
+    ctx.fillText(truncate(order.text, 34), x + 36, oy);
+    ctx.font = FONT.tiny;
+    ctx.fillStyle = order.state === 'ready' ? PALETTE.gold : PALETTE.faint;
+    const status = order.state === 'paid'
+      ? `paid · +${order.reward.data} data`
+      : order.state === 'ready'
+        ? 'deliver at Anchorage'
+        : order.kind === 'sample'
+          ? `${order.have}/${order.need} aboard · pays ${order.reward.data} data + ${order.reward.fuel} fuel`
+          : `pays ${order.reward.data} data + ${order.reward.fuel} fuel`;
+    ctx.fillText(status, x + 36, oy + 16);
+  });
+  if (state.ship.artifacts.length) {
+    ctx.font = FONT.tiny;
+    ctx.fillStyle = PALETTE.cyan;
+    ctx.fillText(`Vault artifacts aboard: ${state.ship.artifacts.length}`, x + 14, y + 162);
+  }
+}
+
 export function drawLog(ctx, state) {
   const entries = state.log.slice(-5);
   panel(ctx, VIEW.width - 356, VIEW.height - 168, 344, 128);
@@ -210,7 +247,7 @@ export function drawFooter(ctx, state) {
   ctx.textAlign = 'center';
   const line = state.mode === 'surface'
     ? 'A/D drive · W jump jets · gather samples · return to the lander and press F'
-    : 'W thrust · A/D turn · SHIFT boost · S brake · E scan · F land/dock · M chart · TAB refits · click = course';
+    : 'W thrust · A/D turn · SHIFT boost · S brake · E scan · F land/dock · M chart + route · TAB refits · click = course';
   ctx.fillText(line, VIEW.width / 2, VIEW.height - 14);
 }
 
@@ -249,7 +286,7 @@ export function drawChart(ctx, state) {
   ctx.fillText('KESTREL CHART — plot the route before the fuel does', 40, 48);
   ctx.font = FONT.small;
   ctx.fillStyle = PALETTE.dim;
-  ctx.fillText('Gold ring = how far your fuel reaches. Click a world to set course. M or ESC closes.', 40, 72);
+  ctx.fillText('Gold ring = fuel reach. Click worlds to chain a route (max 4 stops), click Anchorage for home. C clears. M or ESC closes.', 40, 72);
 
   const mapX = 40;
   const mapY = 92;
@@ -285,7 +322,45 @@ export function drawChart(ctx, state) {
   ctx.fillStyle = PALETTE.gold;
   ctx.fillText('FUEL RANGE', mx(state.ship.x), my(state.ship.y) - fuelRangePixels(state.ship) * scale - 6);
 
-  if (state.waypoint) {
+  if (state.route && state.route.stops.length) {
+    // The planned route: mint legs through numbered stops, slingshot legs
+    // bowed toward the giant they skim.
+    const legs = routeLegs(state.ship, state.route, state.world);
+    const giant = state.world.planets.find((p) => p.kind === 'giant');
+    let from = { x: state.ship.x, y: state.ship.y };
+    state.route.stops.forEach((stop, i) => {
+      const target = stop.body ? { x: stop.body.x, y: stop.body.y } : stop;
+      ctx.strokeStyle = legs[i].slingshot ? PALETTE.gold : 'rgba(94,242,184,0.85)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(mx(from.x), my(from.y));
+      if (legs[i].slingshot && giant) {
+        const bendX = mx((from.x + target.x) / 2 + (giant.x - (from.x + target.x) / 2) * 0.35);
+        const bendY = my((from.y + target.y) / 2 + (giant.y - (from.y + target.y) / 2) * 0.35);
+        ctx.quadraticCurveTo(bendX, bendY, mx(target.x), my(target.y));
+      } else {
+        ctx.lineTo(mx(target.x), my(target.y));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (legs[i].slingshot) {
+        ctx.fillStyle = PALETTE.gold;
+        ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('SLINGSHOT −35%', mx((from.x + target.x) / 2), my((from.y + target.y) / 2) - 8);
+      }
+      ctx.fillStyle = PALETTE.mint;
+      ctx.beginPath();
+      ctx.arc(mx(target.x), my(target.y), 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#06281a';
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(i + 1), mx(target.x), my(target.y) + 4);
+      from = target;
+    });
+  } else if (state.waypoint) {
     ctx.strokeStyle = 'rgba(255,200,87,0.8)';
     ctx.setLineDash([7, 6]);
     ctx.beginPath();
@@ -306,6 +381,7 @@ export function drawChart(ctx, state) {
   ctx.arc(mx(STATION.x), my(STATION.y), 4, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillText('Anchorage', mx(STATION.x), my(STATION.y) - 10);
+  state.chartStation = { x: mx(STATION.x), y: my(STATION.y) };
 
   state.chartTargets = [];
   for (const planet of state.world.planets) {
@@ -362,6 +438,54 @@ export function drawChart(ctx, state) {
   ctx.fillText('or strip a derelict. Slingshot the giant to save fuel.', 654, y + 34);
   ctx.fillStyle = PALETTE.gold;
   ctx.fillText(`Data banked: ${state.ship.data} · Ore: ${state.ship.ore} · Sol ${state.sol}/${EXPEDITION.sols}`, 654, y + 62);
+
+  // Route math: every leg priced, the verdict the route will be flown by.
+  const ry = y + 96;
+  ctx.fillStyle = PALETTE.mint;
+  ctx.font = FONT.head;
+  ctx.fillText('ROUTE MATH', 654, ry);
+  ctx.font = FONT.small;
+  if (!state.route || !state.route.stops.length) {
+    ctx.fillStyle = PALETTE.faint;
+    ctx.fillText('No route chained. Click worlds on the chart to plan one —', 654, ry + 24);
+    ctx.fillText('each leg is priced in fuel before you burn any of it.', 654, ry + 44);
+  } else {
+    const legs = routeLegs(state.ship, state.route, state.world);
+    const verdict = routeVerdict(state.ship, legs);
+    legs.forEach((leg, i) => {
+      const ly = ry + 24 + i * 20;
+      ctx.fillStyle = PALETTE.ink;
+      ctx.fillText(`${i + 1}. ${leg.from} → ${leg.to}`, 654, ly);
+      ctx.fillStyle = leg.slingshot ? PALETTE.gold : PALETTE.dim;
+      ctx.fillText(`${leg.fuel} fuel${leg.slingshot ? ' · slingshot' : ''}`, 940, ly);
+      if (leg.stormCrossing) {
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText(`storm ~${leg.stormHull} hull`, 1080, ly);
+      }
+    });
+    const vy = ry + 24 + legs.length * 20 + 8;
+    ctx.fillStyle = verdict.ok ? PALETTE.mint : PALETTE.coral;
+    ctx.font = FONT.head;
+    ctx.fillText(`ROUTE FUEL ${verdict.totalFuel} · TANK ${Math.round(state.ship.fuel)}${verdict.ok ? ' · FITS' : ` · SHORT ${verdict.shortBy}`}`, 654, vy);
+    ctx.font = FONT.tiny;
+    ctx.fillStyle = PALETTE.dim;
+    wrapTextLeft(ctx, verdict.advice, 654, vy + 18, 580, 15);
+  }
+}
+
+function wrapTextLeft(ctx, text, x, y, maxWidth, lineHeight) {
+  const words = text.split(' ');
+  let line = '';
+  let yy = y;
+  for (const word of words) {
+    const test = line ? line + ' ' + word : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      ctx.fillText(line, x, yy);
+      yy += lineHeight;
+      line = word;
+    } else line = test;
+  }
+  if (line) ctx.fillText(line, x, yy);
 }
 
 export function drawSalvage(ctx, state) {
@@ -491,8 +615,8 @@ export function drawTitle(ctx, state) {
   const lines = [
     'W thrust · A/D turn · SHIFT boost · S brake — drift is real',
     'E scan a world · F land, dock, scoop · M chart · TAB refits',
-    'Fuel is a route, not a meter: scoop the giant, mine the ice,',
-    'slingshot gravity, strip derelicts — or drift home empty.',
+    'Fuel is a route, not a meter: chain stops on the chart, skim',
+    'the giant for a slingshot, and bend for Anchorage orders.',
     'On the surface: drive, jump the hazards, beat the O2 clock.',
   ];
   lines.forEach((line, i) => {
