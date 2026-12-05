@@ -37,6 +37,18 @@ export const EXPEDITION = {
   fuelPerRangePixel: 0.028, // chart range ring: burn range, drift carries you further
 };
 
+// Route planning and gravity assists: the numbers behind the chart's
+// fuel math and the slingshot's free push.
+export const ROUTE = {
+  maxStops: 4,          // stops the chart will chain
+  burnFactor: 0.55,     // share of a leg flown under burn; drift does the rest
+  slingshotRange: 460,  // skim distance that earns the discount and the boost
+  slingshotDiscount: 0.35,
+  starSlingshotRange: 520,
+  boostGain: 1.22,      // velocity multiplier a clean sling pays out
+  stopRadius: 170,      // a route stop counts as reached inside this range
+};
+
 export const UPGRADES = [
   { id: 'tank',    name: 'Long Tank',      cost: 30, blurb: '+45 fuel capacity' },
   { id: 'scanner', name: 'Deep Scanner',   cost: 25, blurb: '+140 scan range, faster scans' },
