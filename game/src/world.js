@@ -29,9 +29,9 @@ const PLANET_DEFS = [
 ];
 
 const DERELICT_DEFS = [
-  { name: 'SSV Cartographer', orbit: 1010, angle: 2.4 },
-  { name: 'Hauler Bright Psalm', orbit: 1830, angle: 5.1 },
-  { name: 'Surveyor Nine', orbit: 2320, angle: 0.7 },
+  { name: 'SSV Cartographer', orbit: 1010, angle: 2.4, artifact: "Cartographer's brass astrolabe" },
+  { name: 'Hauler Bright Psalm', orbit: 1830, angle: 5.1, artifact: 'Bright Psalm choir bell' },
+  { name: 'Surveyor Nine', orbit: 2320, angle: 0.7, artifact: 'Surveyor Nine star compass' },
 ];
 
 export function buildWorld() {
@@ -55,7 +55,7 @@ export function buildWorld() {
     radius: 26,
     drift: rngRange(rng, 0.1, 0.5),
     salvaged: false,
-    compartments: rollCompartments(rng),
+    compartments: rollCompartments(rng, def),
   }));
   const belt = { inner: 1520, outer: 1600 };
   const storm = { x: STAR.x - 1500, y: STAR.y + 900, radius: 520, vx: 14, vy: -9 };
@@ -64,7 +64,7 @@ export function buildWorld() {
   return world;
 }
 
-function rollCompartments(rng) {
+function rollCompartments(rng, def) {
   const pool = [
     { kind: 'fuel',   label: 'Fuel bladders',  amount: 38, text: 'Sealed bladders, still sweet. +38 fuel.' },
     { kind: 'ore',    label: 'Ore crates',     amount: 34, text: 'Refined ore, neatly stacked. +34 ore.' },
@@ -73,7 +73,15 @@ function rollCompartments(rng) {
     { kind: 'trap',   label: 'Pressure door',  amount: 14, text: 'It blows outward. The alarm screams. -14 hull.' },
     { kind: 'data',   label: 'Crew log',       amount: 30, text: 'Their last chart, unfinished. +30 data.' },
   ];
-  return rngShuffle(rng, pool).slice(0, 3);
+  // Every derelict keeps one sealed vault holding its named artifact; the
+  // other two compartments are rolled blind from the pool.
+  const vault = {
+    kind: 'artifact',
+    label: 'Sealed vault',
+    amount: 0,
+    text: `The vault opens on the ${def.artifact}, wrapped in survey cloth. Anchorage will pay for this.`,
+  };
+  return rngShuffle(rng, [...rngShuffle(rng, pool).slice(0, 2), vault]);
 }
 
 export function placePlanets(world, dt) {
