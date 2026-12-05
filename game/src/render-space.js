@@ -535,6 +535,57 @@ export function drawCourse(ctx, camera, ship, waypoint) {
   ctx.fillText(`${waypoint.label} · ${d}`, to.x, to.y - 20);
 }
 
+/** The planned route in space: dashed legs through every stop, numbered. */
+export function drawRouteCourse(ctx, camera, ship, route) {
+  if (!route || !route.stops.length) return;
+  const points = [{ x: ship.x, y: ship.y }, ...route.stops.map((s) => (s.body ? { x: s.body.x, y: s.body.y } : s))];
+  ctx.strokeStyle = 'rgba(94,242,184,0.55)';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([4, 7]);
+  ctx.beginPath();
+  points.forEach((p, i) => {
+    const s = toScreen(camera, p.x, p.y);
+    if (i === 0) ctx.moveTo(s.x, s.y);
+    else ctx.lineTo(s.x, s.y);
+  });
+  ctx.stroke();
+  ctx.setLineDash([]);
+  route.stops.forEach((stop, i) => {
+    const target = stop.body ? { x: stop.body.x, y: stop.body.y } : stop;
+    const s = toScreen(camera, target.x, target.y);
+    ctx.fillStyle = i === 0 ? PALETTE.mint : 'rgba(94,242,184,0.55)';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#06281a';
+    ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(i + 1), s.x, s.y + 4);
+    if (i === 0) {
+      ctx.fillStyle = PALETTE.mint;
+      ctx.fillText(`${stop.label} · ${Math.round(distance(ship, target))}`, s.x, s.y - 20);
+    }
+  });
+}
+
+/** Dotted gravity forecast while a slingshot pass is live: the bend, drawn. */
+export function drawSlingshotPreview(ctx, camera, points) {
+  if (!points || points.length < 2) return;
+  points.forEach((p, i) => {
+    const s = toScreen(camera, p.x, p.y);
+    ctx.fillStyle = `rgba(255,200,87,${0.95 - (i / points.length) * 0.55})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 3.4 - (i / points.length) * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  const mid = points[Math.floor(points.length * 0.55)];
+  const end = toScreen(camera, mid.x, mid.y);
+  ctx.fillStyle = PALETTE.gold;
+  ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('SLINGSHOT LINE', end.x, end.y - 12);
+}
+
 export function drawParticles(ctx, camera, particles) {
   for (const particle of particles) {
     const p = toScreen(camera, particle.x, particle.y);
