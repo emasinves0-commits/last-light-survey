@@ -6,9 +6,14 @@
 
 An entry for the make.fun [Make the best space exploration game](https://make.fun/bounty/best-space-exploration-game-20261204-1200) bounty.
 
-You are the survey ship **SV Meridian**, alone in the Kestrel system with twelve sols of window
-and eight uncharted worlds. Chart them all, land the rover, strip the derelicts, and bring the
-chart home to Kestrel Anchorage before Sol 12 — on one tank of fuel at a time.
+You are the survey ship **SV Meridian**, in the Kestrel system with twelve sols of window
+and eight uncharted worlds — and you are not alone. **Captain Vane** flies the rival survey
+ship *Pale Ledger* on the same window, charting worlds for her own chart. Every sweep you
+fire carries: start a scan and Vane hears it, surges, and races you to that world. Break off
+a scan and she files it under her own flag. Worlds she beats you to stay landable, but
+verifying her chart pays half data. Chart them all, land the rover, strip the derelicts, win
+the chart race, and bring the chart home to Kestrel Anchorage before Sol 12 — on one tank of
+fuel at a time.
 
 ## How to play
 
@@ -25,6 +30,11 @@ finished chart home to Kestrel Anchorage before Sol 12.
 
 ## How it plays
 
+- **The chart race.** The HUD keeps score — you, Vane, worlds still dark — and the chart
+  draws her course in red. She flies while you land, plan and salvage, so a long surface
+  expedition can cost you a world. Go far and race her for the prizes, or play safe and
+  watch her take them: your scans are what tell her where to burn. Winning the race is
+  worth score; losing it still lets you finish the chart on her flags at half data.
 - **Flight with drift and gravity.** Thrust is visible, momentum is real, and Kestrel and the
   ringed giant Thistledown bend your course. A slingshot is free speed; a careless burn is a
   long drift home.
@@ -83,7 +93,8 @@ Hand-in (program/v1): `main.ts` copies `game/` and `screenshots/` to `/output` a
 ## Structure
 
 `game/src/` is split by job: `world.js` builds the Kestrel system, `ship.js` flies it,
-`scan.js` answers scans, `surface.js` drives the rover, `salvage.js` opens derelicts,
+`scan.js` answers scans, `rival.js` flies Captain Vane's race, `surface.js` drives the
+rover, `salvage.js` opens derelicts,
 `upgrades.js` fits refits, `contracts.js` runs the Anchorage orders, `route.js` prices
 multi-stop routes, `slingshot.js` judges gravity assists, `audio.js` synthesizes every
 sound, and the three renderers
