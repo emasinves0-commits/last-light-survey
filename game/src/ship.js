@@ -15,6 +15,7 @@ export function makeShip() {
     hullMax: EXPEDITION.startHull,
     ore: 0,
     data: 0,
+    artifacts: [],
     thrusting: false,
     boosting: false,
     braking: false,
