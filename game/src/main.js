@@ -9,6 +9,9 @@ import { makeScanner, beginScan, advanceScan, surveyPayout, scanRange } from './
 import { makeSurface, driveRover, samplePayout } from './surface.js';
 import { openSalvage, salvageCompartment } from './salvage.js';
 import { makeRefits, buyUpgrade } from './upgrades.js';
+import { makeOrders, refreshOrders, deliverOrders, ordersScore } from './contracts.js';
+import { makeRoute, addStop, clearRoute, advanceRoute, currentStop, homeStop } from './route.js';
+import { makeSlingshot, updateSlingshot, forecastPath, slingshotLive } from './slingshot.js';
 import { makeInput, hitBox } from './input.js';
 import {
   initAudio, setThrustLevel, scanPing, discoveryChime, sampleBlip,
@@ -16,11 +19,12 @@ import {
 } from './audio.js';
 import {
   drawBackdrop, drawStar, drawOrbitRings, drawPlanet, drawDerelict, drawStation,
-  drawStorm, drawShip, drawScanSweep, drawCourse, drawParticles,
+  drawStorm, drawShip, drawScanSweep, drawCourse, drawRouteCourse,
+  drawSlingshotPreview, drawParticles,
 } from './render-space.js';
 import { drawSurface } from './render-surface.js';
 import {
-  drawHud, drawTargetPanel, drawLog, drawBanner, drawMinimap, drawFooter,
+  drawHud, drawTargetPanel, drawOrders, drawLog, drawBanner, drawMinimap, drawFooter,
   drawSurfaceHud, drawChart, drawSalvage, drawRefits, drawTitle, drawEnd,
 } from './render-ui.js';
 import { stageShot } from './shots.js';
@@ -33,12 +37,17 @@ const statusEl = document.getElementById('status');
 const input = makeInput(canvas);
 
 function freshState() {
+  const world = buildWorld();
   return {
     mode: 'title',
-    world: buildWorld(),
+    world,
     ship: makeShip(),
     scanner: makeScanner(),
     refits: makeRefits(),
+    orders: makeOrders(world),
+    route: makeRoute(),
+    sling: makeSlingshot(),
+    samplesByType: {},
     surface: null,
     salvage: null,
     near: null,
@@ -67,6 +76,7 @@ function freshState() {
 let state = freshState();
 const shotName = new URLSearchParams(window.location.search).get('shot');
 if (shotName) stageShot(shotName, state);
+if (shotName || new URLSearchParams(window.location.search).get('debug')) window.__state = state;
 
 function addLog(text, kind = 'note') {
   state.log.push({ sol: state.sol, text, kind });
@@ -95,7 +105,17 @@ function computeScore(won) {
   return s.data + s.ore * 2 + state.samplesLanded * 15
     + chartedCount(state.world) * 40
     + state.world.derelicts.filter((d) => d.salvaged).length * 25
+    + ordersScore(state.orders) + s.artifacts.length * 30
     + (won ? (EXPEDITION.sols - state.sol) * 30 + 100 : 0);
+}
+
+/** Banner and log every order line an event just produced. */
+function announceOrders(lines) {
+  for (const line of lines) {
+    showBanner(line.banner);
+    addLog(line.log, 'find');
+    discoveryChime();
+  }
 }
 
 function endExpedition(won, title, line) {
@@ -127,9 +147,11 @@ function liftoff(paidOut) {
     state.ship.data += data;
     if (fuel > 0) state.ship.fuel = Math.min(state.ship.fuelMax, state.ship.fuel + fuel);
     state.samplesLanded += surface.carried;
+    state.samplesByType[planet.sample] = (state.samplesByType[planet.sample] || 0) + surface.carried;
     showBanner(`${surface.carried} ${planet.sample.toUpperCase()} ABOARD — +${ore} ORE · +${data} DATA${fuel ? ` · +${fuel} FUEL` : ''}`);
     addLog(`${planet.name}: ${surface.carried} ${planet.sample} landed. +${ore} ore, +${data} data${fuel ? `, +${fuel} fuel` : ''}.`, 'find');
     discoveryChime();
+    announceOrders(refreshOrders(state));
   } else if (!paidOut) {
     state.ship.hull -= 12;
     showBanner('O2 OUT — EMERGENCY LIFTOFF, SAMPLES LOST');
@@ -150,6 +172,20 @@ function updateSpace(dt) {
   const flight = input.flight();
   const events = flyShip(ship, world, flight, dt);
   setThrustLevel(ship.thrusting ? (ship.boosting ? 1 : 0.55) : 0);
+
+  for (const boost of updateSlingshot(ship, world, state.sling, state.time)) {
+    showBanner(`SLINGSHOT OFF ${boost.body.toUpperCase()} — +${boost.gainPct}% SPEED, COURSE BENT FREE`);
+    addLog(`Slingshot off ${boost.body}: ${boost.speedBefore} → ${boost.speedAfter} speed, no fuel burned.`, 'find');
+    discoveryChime();
+    burst(ship.x, ship.y, '#ffc857', 16);
+  }
+  for (const reached of advanceRoute(state.route, ship)) {
+    const next = currentStop(state.route);
+    addLog(next ? `Route stop reached: ${reached}. Next: ${next.label}.` : `Route complete at ${reached}.`, 'find');
+    uiClick();
+  }
+  const stop = currentStop(state.route);
+  if (stop) state.waypoint = { x: stop.body ? stop.body.x : stop.x, y: stop.body ? stop.body.y : stop.y, label: stop.label };
   if (events.includes('stranded')) {
     endExpedition(false, 'ADRIFT', 'No fuel, no way home. The chart ends where the drift began.');
     return;
@@ -199,6 +235,7 @@ function updateSpace(dt) {
     if (planet.traits.includes('old beacon')) {
       addLog('The beacon still pings — a derelict course is marked on the chart.', 'find');
     }
+    announceOrders(refreshOrders(state));
   } else if (scanResult && scanResult.kind === 'lost') {
     showBanner('SCAN LOST — HOLD RANGE');
   }
@@ -218,6 +255,8 @@ function updateSpace(dt) {
         uiClick();
       }
     } else if (near.type === 'station' && near.dist < EXPEDITION.dockRange + 80) {
+      const paid = deliverOrders(state);
+      if (paid.length) announceOrders(paid);
       if (chartedCount(world) >= 8) {
         endExpedition(true, '', `Eight worlds charted and home by Sol ${state.sol}. The Kestrel chart is yours.`);
       } else {
@@ -308,19 +347,39 @@ function pickCompartment(index) {
   addLog(line, state.salvage.result.kind === 'trap' ? 'warn' : 'find');
   if (state.salvage.result.kind === 'trap') alarmBuzz();
   else discoveryChime();
+  announceOrders(refreshOrders(state));
   burst(state.ship.x, state.ship.y, '#ffc857', 18);
   if (state.ship.hull <= 0) endExpedition(false, 'HULL BREACH', 'The compartment blows, and takes the Meridian with it.');
 }
 
 function updateChart() {
   if (input.tapped('m') || input.tapped('escape')) { state.mode = 'space'; return; }
+  if (input.tapped('c')) {
+    clearRoute(state.route);
+    addLog('Route cleared. The chart waits for a better plan.', 'note');
+    uiClick();
+    return;
+  }
   if (input.mouse.clicked) {
+    const stationTarget = state.chartStation;
+    if (stationTarget && Math.hypot(input.mouse.x - stationTarget.x, input.mouse.y - stationTarget.y) < 22) {
+      if (addStop(state.route, homeStop())) {
+        addLog(`Route stop ${state.route.stops.length}: Anchorage (home).`, 'note');
+        uiClick();
+      } else alarmBuzz();
+      return;
+    }
     for (const target of state.chartTargets) {
       if (Math.hypot(input.mouse.x - target.x, input.mouse.y - target.y) < 22) {
-        state.waypoint = { x: target.planet.x, y: target.planet.y, label: target.planet.name };
-        addLog(`Course plotted for ${target.planet.name}.`, 'note');
-        state.mode = 'space';
-        uiClick();
+        const planet = target.planet;
+        if (addStop(state.route, { x: planet.x, y: planet.y, label: planet.name, body: planet })) {
+          state.waypoint = { x: planet.x, y: planet.y, label: planet.name };
+          addLog(`Route stop ${state.route.stops.length}: ${planet.name}. Read the route math, then M to fly.`, 'note');
+          uiClick();
+        } else {
+          showBanner('ROUTE FULL OR ALREADY CHAINED — C CLEARS');
+          alarmBuzz();
+        }
         return;
       }
     }
@@ -376,9 +435,11 @@ function drawSpace() {
   for (const planet of state.world.planets) {
     drawPlanet(ctx, state.camera, planet, state.time, state.near && state.near.body === planet);
   }
-  drawCourse(ctx, state.camera, state.ship, state.waypoint);
+  if (state.route.stops.length) drawRouteCourse(ctx, state.camera, state.ship, state.route);
+  else drawCourse(ctx, state.camera, state.ship, state.waypoint);
   drawParticles(ctx, state.camera, state.particles);
   drawShip(ctx, state.camera, state.ship, state.time);
+  if (slingshotLive(state.sling)) drawSlingshotPreview(ctx, state.camera, forecastPath(state.ship, state.world));
   drawScanSweep(ctx, state.camera, state.scanner, state.ship, state.time);
 }
 
@@ -392,6 +453,7 @@ function draw() {
     drawHud(ctx, state);
     if (!overlay) {
       drawTargetPanel(ctx, state);
+      drawOrders(ctx, state);
       drawMinimap(ctx, state);
     }
   }
