@@ -38,7 +38,20 @@ finished chart home to Kestrel Anchorage before Sol 12.
   strip a derelict's fuel bladders, or spend ore on a longer tank. The star chart draws your
   fuel-range ring and marks every world BEYOND FUEL in red.
 - **Derelict salvage.** Dock with three dead ships and pick one sealed compartment blind:
-  fuel, ore, a data core, a patch kit — or a pressure door that blows.
+  fuel, ore, a data core, a patch kit — or a pressure door that blows. Every derelict also
+  keeps a sealed vault holding a named artifact: the Cartographer's brass astrolabe, the
+  Bright Psalm choir bell, the Surveyor Nine star compass.
+- **Anchorage orders.** Three standing contracts bend your route: chart a named far world
+  (paid by relay the moment the scan lands), land three named samples, and bring a vault
+  artifact home. Sample and artifact orders pay only when you dock at Anchorage, so the
+  return leg is part of the plan.
+- **Route planner with fuel math.** On the chart (M), click worlds to chain up to four stops.
+  Every leg is priced in fuel before you burn any of it: a leg that skims Thistledown earns
+  a 35% slingshot discount, a leg through the storm front is flagged with the hull it costs,
+  and the verdict line says plainly whether the tank covers the route.
+- **Slingshots that pay.** Skim Thistledown or Kestrel itself on a tangential line and gravity
+  bends your course and throws you out 22% faster — the dotted forecast draws the bend while
+  the pass is live, and the log records the free speed.
 - **Hazards with opinions.** A drifting storm front, an asteroid belt, and Kestrel's heat all
   chew the hull. The expedition log records every find, Sol by Sol.
 
@@ -52,7 +65,7 @@ finished chart home to Kestrel Anchorage before Sol 12.
 | S / ↓ | brake |
 | E | scan a world |
 | F | land, dock, scoop context, lift off |
-| M | star chart (click a world to plot course) |
+| M | star chart (click worlds to chain a route, C clears) |
 | TAB | shipyard refits |
 | mouse click | set course waypoint / pick panels |
 
@@ -71,7 +84,9 @@ Hand-in (program/v1): `main.ts` copies `game/` and `screenshots/` to `/output` a
 
 `game/src/` is split by job: `world.js` builds the Kestrel system, `ship.js` flies it,
 `scan.js` answers scans, `surface.js` drives the rover, `salvage.js` opens derelicts,
-`upgrades.js` fits refits, `audio.js` synthesizes every sound, and the three renderers
+`upgrades.js` fits refits, `contracts.js` runs the Anchorage orders, `route.js` prices
+multi-stop routes, `slingshot.js` judges gravity assists, `audio.js` synthesizes every
+sound, and the three renderers
 (`render-space.js`, `render-surface.js`, `render-ui.js`) draw worlds, surfaces, and instruments.
 `shots.js` stages the four screenshot scenes (`?shot=orbit|surface|chart|salvage`) from the
 game's own rules.
