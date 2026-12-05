@@ -70,14 +70,26 @@ export function refreshOrders(state) {
     if (order.state !== 'active') continue;
     if (order.kind === 'chart') {
       const world = state.world.planets.find((p) => p.name === order.target);
-      if (world && world.charted) {
+      // The relay pays for the Meridian's chart. If Vane files the world
+      // first the order stays open at half pay until the player verifies
+      // her chart in person — the race reaches into the order book.
+      if (world && world.chartedBy === 'vane' && !world.verified) {
+        order.vaneFiled = true;
+      }
+      const ours = world && world.chartedBy === 'you';
+      const verified = world && world.chartedBy === 'vane' && world.verified;
+      if (ours || verified) {
         order.have = 1;
         order.state = 'paid';
-        state.ship.data += order.reward.data;
-        state.ship.fuel = Math.min(state.ship.fuelMax, state.ship.fuel + order.reward.fuel);
+        const data = verified ? Math.floor(order.reward.data / 2) : order.reward.data;
+        const fuel = verified ? Math.floor(order.reward.fuel / 2) : order.reward.fuel;
+        state.ship.data += data;
+        state.ship.fuel = Math.min(state.ship.fuelMax, state.ship.fuel + fuel);
         lines.push({
-          banner: `ORDER COMPLETE — ${order.target.toUpperCase()} CHARTED · +${order.reward.data} DATA`,
-          log: `Anchorage order paid: ${order.text}. +${order.reward.data} data, +${order.reward.fuel} fuel by relay.`,
+          banner: verified
+            ? `ORDER COMPLETE AT HALF PAY — VANE FILED ${order.target.toUpperCase()} FIRST · +${data} DATA`
+            : `ORDER COMPLETE — ${order.target.toUpperCase()} CHARTED · +${data} DATA`,
+          log: `Anchorage order paid: ${order.text}. +${data} data, +${fuel} fuel by relay${verified ? ' (half — Vane filed first)' : ''}.`,
         });
       }
     } else if (order.kind === 'sample') {
