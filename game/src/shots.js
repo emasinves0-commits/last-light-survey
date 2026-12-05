@@ -11,31 +11,37 @@ import { addStop, homeStop } from './route.js';
 function seedExpedition(state) {
   const { world, ship } = state;
   const byName = (name) => world.planets.find((p) => p.name === name);
-  byName('Brinefall').charted = true;
-  byName('Hollowmere').charted = true;
-  byName('Verdigris').charted = true;
+  // The chart race at Sol 4: the Meridian holds three worlds, Vane two,
+  // three still dark — and she is burning for the giant.
+  for (const name of ['Brinefall', 'Verdigris', 'Cindervault']) {
+    byName(name).charted = true;
+    byName(name).chartedBy = 'you';
+  }
+  for (const name of ['Hollowmere', 'Iron Psalm']) {
+    byName(name).charted = true;
+    byName(name).chartedBy = 'vane';
+  }
   byName('Verdigris').landed = true;
+  state.rival.target = byName('Thistledown');
+  state.rival.mode = 'fly';
   ship.fuel = 47;
   ship.hull = 82;
   ship.ore = 36;
-  ship.data = 245;
+  ship.data = 292;
   ship.artifacts = [world.derelicts[0].artifact];
   world.derelicts[0].salvaged = true;
   state.sol = 4;
   state.samplesLanded = 5;
   state.samplesByType = { 'spore amber': 2, 'reef core': 3 };
-  // Orders mid-flight: the chart order paid by relay, the sample order one
-  // amber short, the artifact order waiting on the dock at Anchorage.
-  const chartOrder = state.orders.find((o) => o.kind === 'chart');
-  chartOrder.state = 'paid';
-  chartOrder.have = 1;
+  // Orders mid-flight: the sample order one amber short, the artifact
+  // order waiting on the dock, the chart order live against Vane.
   refreshOrders(state);
   state.log = [
-    { sol: 1, text: 'Departed Anchorage. 8 worlds dark.', kind: 'note' },
-    { sol: 2, text: 'Charted Brinefall — +40 data.', kind: 'find' },
+    { sol: 2, text: 'Charted Brinefall — +40 data. Race: you 1, Vane 0.', kind: 'find' },
+    { sol: 3, text: 'Vane filed Hollowmere first — her flag, half data for us.', kind: 'warn' },
     { sol: 3, text: 'Verdigris rover: 2 spore amber aboard.', kind: 'find' },
     { sol: 4, text: "Cartographer vault: brass astrolabe secured.", kind: 'find' },
-    { sol: 4, text: 'Course: Thistledown. Slingshot, scoop, chart.', kind: 'note' },
+    { sol: 4, text: 'Your sweep carries: Vane is burning for Thistledown.', kind: 'warn' },
   ];
   return byName;
 }
@@ -61,7 +67,24 @@ function stageOrbit(state) {
   state.scanner.progress = 0.62;
   state.scanner.active = true;
   state.near = { type: 'planet', body: giant, dist: 215 };
-  state.banner = { text: 'SLINGSHOT OFF THISTLEDOWN — +22% SPEED, COURSE BENT FREE', until: state.time + 999 };
+  state.banner = { text: 'SLINGSHOT +22% — BUT VANE HEARD YOUR SWEEP', until: state.time + 999 };
+  // Vane in frame: the Pale Ledger burning for the same giant, her dashed
+  // course crossing the Meridian's slingshot arc. Camera shifted so the
+  // giant clears the orders panel.
+  const rival = state.rival;
+  rival.x = ship.x - 60;
+  rival.y = ship.y + 310;
+  rival.target = giant;
+  rival.mode = 'fly';
+  rival.surgeUntil = state.time + 999;
+  rival.angle = Math.atan2(giant.y - rival.y, giant.x - rival.x);
+  rival.vx = Math.cos(rival.angle) * 360;
+  rival.vy = Math.sin(rival.angle) * 360;
+  rival.trail = [];
+  for (let i = 12; i >= 1; i -= 1) {
+    rival.trail.push({ x: rival.x - rival.vx * i * 0.09, y: rival.y - rival.vy * i * 0.09 });
+  }
+  state.shotCameraOffset = { x: 210, y: 70 };
   const ice = byName('Pale Anvil');
   const moth = byName('Mothlight');
   addStop(state.route, { x: ice.x, y: ice.y, label: ice.name, body: ice });
@@ -76,13 +99,12 @@ function stageSurface(state) {
   const surface = makeSurface(planet, 0);
   // Rover between the lander and the next spore amber, clear of hazards:
   // lander left, rover centre, the order's third amber ahead in one frame.
-  let roverX = surface.samples[2].x - 300;
+  let roverX = surface.samples[1].x - 260;
   while (surface.hazards.some((h) => roverX > h.x - 90 && roverX < h.x + h.w + 90)) roverX -= 60;
   surface.rover.x = roverX;
   surface.rover.y = groundHeight(surface, roverX);
   surface.carried = 2;
   surface.samples[0].taken = true;
-  surface.samples[1].taken = true;
   surface.o2 = 34;
   surface.rover.vx = 90;
   state.surface = surface;
@@ -104,6 +126,12 @@ function stageChart(state) {
   addStop(state.route, { x: giant.x, y: giant.y, label: giant.name, body: giant });
   addStop(state.route, homeStop());
   state.waypoint = { x: ice.x, y: ice.y, label: 'Pale Anvil' };
+  // Vane on the chart too: mid-burn for Mothlight, the 110-data prize.
+  const moth = byName('Mothlight');
+  state.rival.x = moth.x + 1450;
+  state.rival.y = moth.y - 150;
+  state.rival.target = moth;
+  state.rival.mode = 'fly';
   state.mode = 'chart';
 }
 
