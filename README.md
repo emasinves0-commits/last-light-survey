@@ -7,13 +7,15 @@
 An entry for the make.fun [Make the best space exploration game](https://make.fun/bounty/best-space-exploration-game-20261204-1200) bounty.
 
 You are the survey ship **SV Meridian**, in the Kestrel system with twelve sols of window
-and eight uncharted worlds — and you are not alone. **Captain Vane** flies the rival survey
+and twelve uncharted worlds — and you are not alone. **Captain Vane** flies the rival survey
 ship *Pale Ledger* on the same window, charting worlds for her own chart. Every sweep you
 fire carries: start a scan and Vane hears it, surges, and races you to that world. Break off
-a scan and she files it under her own flag. Worlds she beats you to stay landable, but
-verifying her chart pays half data. Chart them all, land the rover, strip the derelicts, win
-the chart race, and bring the chart home to Kestrel Anchorage before Sol 12 — on one tank of
-fuel at a time.
+a scan and she files it under her own flag. But her speed betrays her: filings she rushes in
+a surge are often **wrong** — a trait she never measured, a value she inflated. Trust her
+flag and verify at half data, or catch the lie: expose a false chart and the world re-files
+under *your* flag at full data plus an exposure bonus, and the race flips. Chart them all,
+land the rover, strip the derelicts, answer the encounters, and bring the chart home to
+Kestrel Anchorage before Sol 12 — on one tank of fuel at a time.
 
 ## How to play
 
@@ -30,18 +32,30 @@ finished chart home to Kestrel Anchorage before Sol 12.
 
 ## How it plays
 
-- **The chart race.** The HUD keeps score — you, Vane, worlds still dark — and the chart
-  draws her course in red. She flies while you land, plan and salvage, so a long surface
-  expedition can cost you a world. Go far and race her for the prizes, or play safe and
-  watch her take them: your scans are what tell her where to burn. Winning the race is
-  worth score; losing it still lets you finish the chart on her flags at half data.
+- **The false-chart race.** The HUD keeps score — you, Vane, worlds still dark, and how many
+  of her filings sit **unverified** — and the chart draws her course in red. She flies while
+  you land, plan and salvage, so a long surface expedition can cost you a world. But the
+  faster she files, the more she errs: a surge filing carries a chart error 60% of the time
+  (a lying trait like "rich veins" over magnetic dust, or an inflated survey value), and
+  every unverified ⚑ world is a coin you can flip — verify and take half data if her filing
+  holds, or expose the error for full data + 25 bonus and watch the race score flip. Land on
+  her flag first and the ground itself may disagree with her chart. The Deep Scanner refit
+  learns to smell a false filing before you burn the fuel.
+- **Encounters on the routes.** Three named meetings wait between worlds: Kestrel Buoy 7
+  (download its chart cache for +45 data, or strip its battery for fuel and a hull bite),
+  the distressed Hauler Wren (burn 15 fuel to tow her clear for ore, or log her drift and
+  fly on), and the Choir Relay (pay ore for a hymn that names Vane's next world). Every
+  encounter changes the next move.
+- **The flare front.** A bright band sweeps the outer system: inside it scans answer twice
+  as fast and the hull cooks. Route through it to beat Vane to a far prize, or bend around
+  it and arrive intact.
 - **Flight with drift and gravity.** Thrust is visible, momentum is real, and Kestrel and the
   ringed giant Thistledown bend your course. A slingshot is free speed; a careless burn is a
   long drift home.
 - **Scanning that answers.** Hold range and the sweep completes: traits land in the target panel
   ("volatile ice — mine the surface to refuel"), survey data banks, and the discovery changes
   where you fly next.
-- **Surface expeditions.** Land on seven worlds and drive the rover over seeded terrain —
+- **Surface expeditions.** Land on eleven worlds and drive the rover over seeded terrain —
   lava pools on Cindervault, crevasses on Pale Anvil, spore pools on Verdigris — gathering
   named samples against an O2 clock, then lift off with the haul.
 - **Fuel is a route, not a meter.** Scoop Thistledown's skies slowly, mine Pale Anvil's ice,
@@ -93,13 +107,14 @@ Hand-in (program/v1): `main.ts` copies `game/` and `screenshots/` to `/output` a
 ## Structure
 
 `game/src/` is split by job: `world.js` builds the Kestrel system, `ship.js` flies it,
-`scan.js` answers scans, `rival.js` flies Captain Vane's race, `surface.js` drives the
-rover, `salvage.js` opens derelicts,
+`scan.js` answers scans and prices chart corrections, `rival.js` flies Captain Vane's race
+and rolls her false-chart errors, `encounters.js` runs the buoy, hauler and choir meetings,
+`surface.js` drives the rover, `salvage.js` opens derelicts,
 `upgrades.js` fits refits, `contracts.js` runs the Anchorage orders, `route.js` prices
 multi-stop routes, `slingshot.js` judges gravity assists, `audio.js` synthesizes every
 sound, and the three renderers
 (`render-space.js`, `render-surface.js`, `render-ui.js`) draw worlds, surfaces, and instruments.
-`shots.js` stages the four screenshot scenes (`?shot=orbit|surface|chart|salvage`) from the
+`shots.js` stages the four screenshot scenes (`?shot=orbit|surface|chart|encounter`) from the
 game's own rules.
 
 MIT licensed. All names, art, and sounds are original and generated in code.
