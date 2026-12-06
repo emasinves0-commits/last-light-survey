@@ -1,12 +1,14 @@
 // Last Light Survey — game loop and expedition state. Fly the SV Meridian,
-// chart eight worlds, land the rover, strip the derelicts, and bring the
-// chart home to Kestrel Anchorage before Sol 12.
+// chart twelve worlds against Captain Vane's false-chart race, land the
+// rover, strip the derelicts, answer the encounters, and bring the chart
+// home to Kestrel Anchorage before Sol 12.
 
 import { VIEW, EXPEDITION } from './config.js';
-import { buildWorld, placePlanets, nearestBody, chartedCount, distance, STATION } from './world.js';
+import { buildWorld, placePlanets, nearestBody, chartedCount, distance, inFlare, STATION } from './world.js';
 import { makeShip, flyShip, hazardRate, speedOf } from './ship.js';
-import { makeScanner, beginScan, advanceScan, surveyPayout, verifyPayout, scanRange } from './scan.js';
+import { makeScanner, beginScan, advanceScan, surveyPayout, verifyPayout, correctionPayout, errorText, scanRange } from './scan.js';
 import { makeRival, updateRival, rivalHearsSweep, raceCount, raceScore } from './rival.js';
+import { openEncounter, resolveEncounter } from './encounters.js';
 import { makeSurface, driveRover, samplePayout } from './surface.js';
 import { openSalvage, salvageCompartment } from './salvage.js';
 import { makeRefits, buyUpgrade } from './upgrades.js';
@@ -20,13 +22,13 @@ import {
 } from './audio.js';
 import {
   drawBackdrop, drawStar, drawOrbitRings, drawPlanet, drawDerelict, drawStation,
-  drawStorm, drawShip, drawScanSweep, drawCourse, drawRouteCourse,
+  drawStorm, drawFlare, drawEncounter, drawShip, drawScanSweep, drawCourse, drawRouteCourse,
   drawSlingshotPreview, drawParticles, drawRival,
 } from './render-space.js';
 import { drawSurface } from './render-surface.js';
 import {
   drawHud, drawTargetPanel, drawOrders, drawLog, drawBanner, drawMinimap, drawFooter,
-  drawSurfaceHud, drawChart, drawSalvage, drawRefits, drawTitle, drawEnd,
+  drawSurfaceHud, drawChart, drawSalvage, drawEncounterModal, drawRefits, drawTitle, drawEnd,
 } from './render-ui.js';
 import { stageShot } from './shots.js';
 
@@ -52,9 +54,10 @@ function freshState() {
     samplesByType: {},
     surface: null,
     salvage: null,
+    encounter: null,
     near: null,
     waypoint: null,
-    log: [{ sol: 1, text: 'Meridian departed Kestrel Anchorage. 8 worlds uncharted.', kind: 'note' }],
+    log: [{ sol: 1, text: 'Meridian departed Kestrel Anchorage. 12 worlds uncharted — and Vane is already burning.', kind: 'note' }],
     banner: null,
     sol: 1,
     solTimer: 0,
@@ -106,8 +109,9 @@ function computeScore(won) {
   const s = state.ship;
   const race = raceCount(state.world);
   const verified = state.world.planets.filter((p) => p.verified).length;
+  const corrected = state.world.planets.filter((p) => p.corrected).length;
   return s.data + s.ore * 2 + state.samplesLanded * 15
-    + race.yours * 40 + verified * 15 + raceScore(state.world)
+    + race.yours * 40 + verified * 15 + corrected * 35 + raceScore(state.world)
     + state.world.derelicts.filter((d) => d.salvaged).length * 25
     + ordersScore(state.orders) + s.artifacts.length * 30
     + (won ? (EXPEDITION.sols - state.sol) * 30 + 100 : 0);
@@ -118,8 +122,12 @@ function tickRival(dt) {
   for (const event of updateRival(state.rival, state.world, dt, state.time)) {
     if (event.kind === 'filed') {
       const planet = event.planet;
-      showBanner(`VANE FILED ${planet.name.toUpperCase()} FIRST — HER FLAG, HALF DATA FOR YOU`);
-      addLog(`Vane charted ${planet.name} (${planet.kind}) before us. Verify her chart for half data; samples still pay full.`, 'warn');
+      showBanner(event.surging
+        ? `VANE FILED ${planet.name.toUpperCase()} IN A SURGE — HER CHART IS UNVERIFIED`
+        : `VANE FILED ${planet.name.toUpperCase()} FIRST — HER FLAG, HALF DATA FOR YOU`);
+      addLog(event.surging
+        ? `Vane rushed ${planet.name} (${planet.kind}) in a surge. Surge filings lie: verify her chart — catch an error and the world re-files under our flag.`
+        : `Vane charted ${planet.name} (${planet.kind}) before us. Verify her chart for half data — or catch her error and take the flag.`, 'warn');
       alarmBuzz();
       announceOrders(refreshOrders(state));
     } else if (event.kind === 'retarget' && state.time - state.rival.heardAt < 1) {
@@ -210,6 +218,17 @@ function updateSpace(dt) {
     return;
   }
 
+  // The flare front: scans answer twice as fast inside it, hull cooks.
+  const flare = inFlare(world, ship);
+  state.scanner.speedBonus = (state.refits.owned.has('scanner') ? 1.45 : 1) * (flare ? 2 : 1);
+  if (flare) {
+    ship.hull -= 1.1 * dt;
+    if (state.time - state.hazardWarnedAt > 6) {
+      state.hazardWarnedAt = state.time;
+      addLog('Inside the flare front: scans run hot and fast, hull cooking. Use it or leave it.', 'warn');
+    }
+  }
+
   const hazard = hazardRate(ship, world, state.refits.plated);
   if (hazard.rate > 0) {
     ship.hull -= hazard.rate * dt;
@@ -253,15 +272,31 @@ function updateSpace(dt) {
   }
   if (scanResult && scanResult.kind === 'charted') {
     const planet = scanResult.planet;
-    if (planet.chartedBy === 'vane') {
+    if (planet.chartedBy === 'vane' && planet.chartError) {
+      // Her filing was wrong. The sweep exposes it: full data plus the
+      // exposure bonus, and the world re-files under YOUR flag.
+      planet.verified = true;
+      planet.corrected = true;
+      planet.chartedBy = 'you';
+      const payout = correctionPayout(planet);
+      ship.data += payout;
+      burst(planet.x, planet.y, '#ffc857', 38);
+      burst(planet.x, planet.y, '#ff7a6b', 20);
+      discoveryChime();
+      const race = raceCount(world);
+      showBanner(`VANE'S CHART WAS WRONG — ${planet.name.toUpperCase()} RE-FILED UNDER YOUR FLAG +${payout} DATA`);
+      addLog(`Exposed Vane's false chart on ${planet.name}: ${errorText(planet)}. +${payout} data (full + exposure bonus). Race flips: you ${race.yours}, Vane ${race.vanes}.`, 'find');
+      planet.chartError = null;
+      announceOrders(refreshOrders(state));
+    } else if (planet.chartedBy === 'vane') {
       // Verifying Vane's chart: half data, traits confirmed, samples full.
       planet.verified = true;
       const payout = verifyPayout(planet);
       ship.data += payout;
       burst(planet.x, planet.y, '#ff7a6b', 22);
       discoveryChime();
-      showBanner(`VERIFIED VANE'S CHART — ${planet.name.toUpperCase()} +${payout} DATA (HALF)`);
-      addLog(`Verified ${planet.name}: ${planet.traits.join(', ')} — +${payout} data. Her flag, our landing rights.`, 'find');
+      showBanner(`VERIFIED VANE'S CHART — ${planet.name.toUpperCase()} +${payout} DATA (HALF) · HER FILING HOLDS`);
+      addLog(`Verified ${planet.name}: ${planet.traits.join(', ')} — +${payout} data. Her filing holds. Her flag, our landing rights.`, 'find');
       announceOrders(refreshOrders(state));
     } else {
       planet.charted = true;
@@ -299,16 +334,22 @@ function updateSpace(dt) {
         state.mode = 'salvage';
         uiClick();
       }
+    } else if (near.type === 'encounter' && near.dist < EXPEDITION.dockRange + 80) {
+      state.encounter = openEncounter(near.body);
+      state.mode = 'encounter';
+      uiClick();
     } else if (near.type === 'station' && near.dist < EXPEDITION.dockRange + 80) {
       const paid = deliverOrders(state);
       if (paid.length) announceOrders(paid);
-      if (chartedCount(world) >= 8) {
+      const total = world.planets.length;
+      if (chartedCount(world) >= total) {
         const race = raceCount(world);
+        const corrected = world.planets.filter((p) => p.corrected).length;
         endExpedition(true, '', race.yours > race.vanes
-          ? `Eight worlds charted, home by Sol ${state.sol} — and the chart race is yours, ${race.yours} to Vane's ${race.vanes}.`
-          : `Eight worlds charted and home by Sol ${state.sol}. Vane filed ${race.vanes} to your ${race.yours} — her chart, your landing rights.`);
+          ? `Twelve worlds charted, home by Sol ${state.sol} — the chart race is yours, ${race.yours} to Vane's ${race.vanes}${corrected ? `, and ${corrected} of her filings exposed as false` : ''}.`
+          : `Twelve worlds charted and home by Sol ${state.sol}. Vane filed ${race.vanes} to your ${race.yours} — her chart, your landing rights.`);
       } else {
-        showBanner(`${8 - chartedCount(world)} WORLDS STILL UNCHARTED`);
+        showBanner(`${total - chartedCount(world)} WORLDS STILL UNCHARTED`);
         addLog('Anchorage: the chart is not finished. Back out there.', 'note');
       }
     }
@@ -387,6 +428,43 @@ function updateSalvage() {
     state.mode = 'space';
     uiClick();
   }
+}
+
+function updateEncounter() {
+  const encounter = state.encounter;
+  if (!encounter) { state.mode = 'space'; return; }
+  if (encounter.picked === -1) {
+    for (let i = 0; i < 2; i += 1) {
+      if (input.tapped(String(i + 1))) pickEncounter(i);
+    }
+    if (input.mouse.clicked) {
+      for (const button of state.encounterButtons || []) {
+        if (hitBox(input.mouse, button.x, button.y, button.w, button.h)) pickEncounter(button.index);
+      }
+    }
+    if (input.tapped('escape')) { state.encounter = null; state.mode = 'space'; }
+  } else if (input.tapped('f') || input.tapped('escape') || input.mouse.clicked) {
+    state.encounter = null;
+    state.mode = 'space';
+    uiClick();
+  }
+}
+
+function pickEncounter(index) {
+  const encounter = state.encounter;
+  if (!encounter || encounter.picked !== -1) return;
+  encounter.picked = index;
+  const outcome = resolveEncounter(state.ship, encounter.encounter, index);
+  encounter.result = outcome;
+  showBanner(outcome.banner);
+  addLog(outcome.log, 'find');
+  if (outcome.choir && state.rival.target) {
+    addLog(`The hymn names it: Vane burns for ${state.rival.target.name} (${state.rival.target.value} data). Beat her there — or let her rush it and check her filing.`, 'warn');
+  }
+  discoveryChime();
+  burst(state.ship.x, state.ship.y, '#5ef2b8', 18);
+  announceOrders(refreshOrders(state));
+  if (state.ship.hull <= 0) endExpedition(false, 'HULL BREACH', 'The encounter ends the expedition.');
 }
 
 function pickCompartment(index) {
@@ -475,10 +553,14 @@ function drawSpace() {
   drawBackdrop(ctx, state.camera, state.time);
   drawOrbitRings(ctx, state.camera, state.world);
   drawStorm(ctx, state.camera, state.world, state.time);
+  drawFlare(ctx, state.camera, state.world, state.time);
   drawStar(ctx, state.camera, state.time);
   drawStation(ctx, state.camera, state.time, state.near && state.near.type === 'station');
   for (const derelict of state.world.derelicts) {
     drawDerelict(ctx, state.camera, derelict, state.time, state.near && state.near.body === derelict);
+  }
+  for (const encounter of state.world.encounters) {
+    drawEncounter(ctx, state.camera, encounter, state.time, state.near && state.near.body === encounter);
   }
   for (const planet of state.world.planets) {
     drawPlanet(ctx, state.camera, planet, state.time, state.near && state.near.body === planet);
@@ -493,7 +575,7 @@ function drawSpace() {
 }
 
 function draw() {
-  const overlay = state.mode === 'chart' || state.mode === 'salvage' || state.mode === 'refits';
+  const overlay = state.mode === 'chart' || state.mode === 'salvage' || state.mode === 'encounter' || state.mode === 'refits';
   if (state.mode === 'surface' && state.surface) {
     drawSurface(ctx, state.surface, state.time);
     drawSurfaceHud(ctx, state);
@@ -511,6 +593,7 @@ function draw() {
   if (!overlay) drawFooter(ctx, state);
   if (state.mode === 'chart') drawChart(ctx, state);
   if (state.mode === 'salvage' && state.salvage) drawSalvage(ctx, state);
+  if (state.mode === 'encounter' && state.encounter) drawEncounterModal(ctx, state);
   if (state.mode === 'refits') drawRefits(ctx, state);
   if (state.mode === 'title') drawTitle(ctx, state);
   if (state.mode === 'win' || state.mode === 'over') drawEnd(ctx, state);
@@ -532,7 +615,7 @@ function frame(now) {
         initAudio();
         state.mode = 'space';
         uiClick();
-        showBanner('CHART 8 WORLDS — HOME BY SOL 12');
+        showBanner('CHART 12 WORLDS — OUT-FILE VANE, OR CATCH HER LYING — HOME BY SOL 12');
       }
     } else if (state.mode === 'space') {
       initAudio();
@@ -542,6 +625,9 @@ function frame(now) {
       updateSurface(dt);
     } else if (state.mode === 'salvage') {
       updateSalvage();
+      updateCamera(dt);
+    } else if (state.mode === 'encounter') {
+      updateEncounter();
       updateCamera(dt);
     } else if (state.mode === 'chart') {
       updateChart();
@@ -553,7 +639,7 @@ function frame(now) {
       }
     }
     // Vane flies through landings, chart planning and salvage alike.
-    if (['space', 'surface', 'chart', 'salvage', 'refits'].includes(state.mode)) tickRival(dt);
+    if (['space', 'surface', 'chart', 'salvage', 'encounter', 'refits'].includes(state.mode)) tickRival(dt);
     updateParticles(dt);
   } else {
     const offset = state.shotCameraOffset || { x: 0, y: 0 };
