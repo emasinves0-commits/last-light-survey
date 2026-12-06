@@ -286,17 +286,20 @@ export function drawPlanet(ctx, camera, planet, time, targeted) {
   ctx.fillStyle = vanes ? PALETTE.coral : planet.charted ? PALETTE.gold : PALETTE.ink;
   ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(vanes ? `${planet.name} ⚑` : planet.charted ? `${planet.name} ✓` : planet.name, p.x, p.y + r + 22);
+  ctx.fillText(vanes ? `${planet.name} ⚑` : planet.corrected ? `${planet.name} ✓ corrected` : planet.charted ? `${planet.name} ✓` : planet.name, p.x, p.y + r + 22);
   ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
   if (!planet.charted) {
     ctx.fillStyle = PALETTE.faint;
     ctx.fillText('uncharted', p.x, p.y + r + 37);
   } else if (vanes && !planet.verified) {
     ctx.fillStyle = PALETTE.coral;
-    ctx.fillText("Vane's — verify for half data", p.x, p.y + r + 37);
+    ctx.fillText("Vane's filing — UNVERIFIED · verify or catch her lie", p.x, p.y + r + 37);
   } else if (vanes) {
     ctx.fillStyle = PALETTE.faint;
-    ctx.fillText("Vane's chart, verified", p.x, p.y + r + 37);
+    ctx.fillText("Vane's chart, verified — her filing holds", p.x, p.y + r + 37);
+  } else if (planet.corrected) {
+    ctx.fillStyle = PALETTE.gold;
+    ctx.fillText("her false chart exposed — your flag now", p.x, p.y + r + 37);
   }
 }
 
@@ -329,7 +332,7 @@ export function drawRival(ctx, camera, rival, time) {
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(rival.angle);
-  ctx.scale(1.28, 1.28);
+  ctx.scale(1.55, 1.55);
   const flicker = 0.8 + 0.3 * Math.sin(time * 41);
   const surge = time < rival.surgeUntil;
   const len = (surge ? 46 : 30) * flicker;
@@ -365,6 +368,16 @@ export function drawRival(ctx, camera, rival, time) {
   ctx.beginPath();
   ctx.ellipse(9, 0, 5.5, 3, 0, 0, Math.PI * 2);
   ctx.fill();
+  // Fin, pale stripe and engine ring: a rival silhouette you know at a glance.
+  ctx.fillStyle = '#e8b4a0';
+  ctx.beginPath();
+  ctx.moveTo(-6, -5); ctx.lineTo(-16, -14); ctx.lineTo(-11, -3); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,230,200,0.8)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(18, 1); ctx.lineTo(-8, 2); ctx.stroke();
+  ctx.strokeStyle = '#ffb454';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(-11, 0, 4.2, 0, Math.PI * 2); ctx.stroke();
   ctx.restore();
   if (rival.mode === 'scan' && rival.target) {
     const t = toScreen(camera, rival.target.x, rival.target.y);
@@ -380,7 +393,9 @@ export function drawRival(ctx, camera, rival, time) {
   ctx.fillText('VANE · PALE LEDGER', p.x, p.y - 26);
   if (rival.mode === 'scan') {
     ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(`filing ${Math.round(rival.scanProgress * 100)}%`, p.x, p.y + 30);
+    ctx.fillText(time < rival.surgeUntil
+      ? `filing ${Math.round(rival.scanProgress * 100)}% — RUSHED, error-prone`
+      : `filing ${Math.round(rival.scanProgress * 100)}%`, p.x, p.y + 32);
   }
 }
 
@@ -478,6 +493,80 @@ export function drawStorm(ctx, camera, world, time) {
   ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('STORM FRONT', p.x, p.y - r * 0.92 - 8);
+}
+
+/** The solar flare front: a bright amber band — scans run hot inside it. */
+export function drawFlare(ctx, camera, world, time) {
+  const p = toScreen(camera, world.flare.x, world.flare.y);
+  const r = world.flare.radius;
+  if (p.x < -r || p.y < -r || p.x > VIEW.width + r || p.y > VIEW.height + r) return;
+  const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+  grad.addColorStop(0, 'rgba(255,190,70,0.20)');
+  grad.addColorStop(0.75, 'rgba(255,160,60,0.10)');
+  grad.addColorStop(1, 'rgba(255,160,60,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+  ctx.strokeStyle = 'rgba(255,190,90,0.55)';
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 3; i += 1) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * (0.55 + i * 0.18), time * 0.15 + i, time * 0.15 + i + 2.2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,205,110,0.95)';
+  ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('FLARE FRONT — SCANS ×2 · HULL COOKS', p.x, p.y - r * 0.55 - 8);
+}
+
+/** A named encounter on the routes: buoy, distressed hauler, choir relay. */
+export function drawEncounter(ctx, camera, encounter, time, targeted) {
+  if (encounter.resolved) return;
+  const p = toScreen(camera, encounter.x, encounter.y);
+  if (p.x < -160 || p.y < -160 || p.x > VIEW.width + 160 || p.y > VIEW.height + 160) return;
+  const pulse = 0.6 + 0.4 * Math.sin(time * 3.2);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  if (encounter.kind === 'buoy') {
+    ctx.strokeStyle = `rgba(255,200,87,${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 20 + pulse * 5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#ffc857';
+    ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#8a6a2a'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(0, -16); ctx.moveTo(-10, 6); ctx.lineTo(10, 6); ctx.stroke();
+  } else if (encounter.kind === 'hauler') {
+    ctx.rotate(0.5);
+    ctx.fillStyle = '#7d8aa5';
+    ctx.beginPath();
+    ctx.moveTo(-24, 5); ctx.lineTo(-6, -7); ctx.lineTo(20, -5); ctx.lineTo(27, 4); ctx.lineTo(6, 9); ctx.lineTo(-15, 9);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#4a5872'; ctx.fillRect(-4, -13, 14, 7);
+    ctx.rotate(-0.5);
+    ctx.strokeStyle = `rgba(255,122,107,${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 30 + pulse * 6, 0, Math.PI * 2); ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#5ef2b8'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(0, 14); ctx.lineTo(0, -18); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -22, 5, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = `rgba(94,242,184,${pulse * 0.8})`;
+    ctx.beginPath(); ctx.arc(0, -22, 12 + pulse * 5, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, -22, 19 + pulse * 5, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = PALETTE.mint;
+  ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(encounter.name, p.x, p.y + 40);
+  ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = PALETTE.dim;
+  ctx.fillText(encounter.kind === 'hauler' ? 'DISTRESS PING — F to answer' : 'ENCOUNTER — F to dock', p.x, p.y + 55);
+  if (targeted) {
+    ctx.strokeStyle = PALETTE.mint;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 44, 0, Math.PI * 2); ctx.stroke();
+  }
 }
 
 export function drawShip(ctx, camera, ship, time) {
