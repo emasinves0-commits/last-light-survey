@@ -2,6 +2,7 @@
 // and becomes a decision — its traits tell you where to fly next.
 
 import { EXPEDITION } from './config.js';
+import { shownTraits } from './rival.js';
 
 export function makeScanner() {
   return { target: null, progress: 0, active: false, rangeBonus: 0, speedBonus: 1 };
@@ -49,10 +50,14 @@ export function beginScan(scanner, near) {
   return true;
 }
 
-/** What a charted trait means for the next move — shown in the target panel. */
+/**
+ * What a charted trait means for the next move — shown in the target
+ * panel. Reads the SHOWN traits: an unverified Vane filing advises from
+ * her lie until somebody checks it.
+ */
 export function traitAdvice(planet) {
   const notes = [];
-  for (const trait of planet.traits) {
+  for (const trait of shownTraits(planet)) {
     if (trait === 'volatile ice') notes.push('Mine the surface: ice refuels the ship.');
     else if (trait === 'scoopable skies') notes.push('Fly the upper skies to scoop fuel. Slow, or the storms bite.');
     else if (trait === 'rich veins') notes.push('Surface samples pay double ore here.');
@@ -76,4 +81,21 @@ export function surveyPayout(planet) {
 /** Verifying a chart Vane filed first pays half — her flag, your fuel. */
 export function verifyPayout(planet) {
   return Math.floor(planet.value / 2);
+}
+
+/**
+ * Exposing a false chart pays in full plus the exposure bonus: her filing
+ * was wrong, so your sweep is the real chart — and the world re-files
+ * under your flag, flipping the race.
+ */
+export function correctionPayout(planet) {
+  return planet.value + 25;
+}
+
+/** One line naming what she got wrong, for the log and the banner. */
+export function errorText(planet) {
+  const err = planet.chartError;
+  if (!err) return '';
+  if (err.kind === 'trait') return `she filed “${err.filed}” — the truth is ${err.truth}`;
+  return `she filed ${err.filed} data — the world is worth ${err.truth}`;
 }
