@@ -88,7 +88,9 @@ export function refreshOrders(state) {
         lines.push({
           banner: verified
             ? `ORDER COMPLETE AT HALF PAY — VANE FILED ${order.target.toUpperCase()} FIRST · +${data} DATA`
-            : `ORDER COMPLETE — ${order.target.toUpperCase()} CHARTED · +${data} DATA`,
+            : world.corrected
+              ? `ORDER COMPLETE AT FULL PAY — HER FALSE CHART EXPOSED · +${data} DATA`
+              : `ORDER COMPLETE — ${order.target.toUpperCase()} CHARTED · +${data} DATA`,
           log: `Anchorage order paid: ${order.text}. +${data} data, +${fuel} fuel by relay${verified ? ' (half — Vane filed first)' : ''}.`,
         });
       }
