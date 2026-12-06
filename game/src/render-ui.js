@@ -8,7 +8,8 @@ import { traitAdvice } from './scan.js';
 import { fuelRangePixels, speedOf } from './ship.js';
 import { orderGlyph, openOrderCount } from './contracts.js';
 import { routeLegs, routeVerdict } from './route.js';
-import { raceCount, rivalStatus } from './rival.js';
+import { raceCount, rivalStatus, unverifiedCount, shownTraits, shownValue } from './rival.js';
+import { ENCOUNTERS } from './encounters.js';
 
 export function panel(ctx, x, y, w, h) {
   ctx.fillStyle = PALETTE.panel;
@@ -66,14 +67,15 @@ export function drawHud(ctx, state) {
   ctx.fillText(`${state.sol} / ${EXPEDITION.sols}`, 908, 31);
   ctx.font = FONT.tiny;
   ctx.fillStyle = PALETTE.faint;
-  ctx.fillText(`CHARTED ${chartedCount(state.world)} / 8 WORLDS · SPEED ${Math.round(speedOf(ship))}`, 316, 48);
+  ctx.fillText(`CHARTED ${chartedCount(state.world)} / 12 WORLDS · SPEED ${Math.round(speedOf(ship))}`, 316, 48);
   if (ship.scoop) {
     ctx.fillStyle = PALETTE.mint;
     ctx.fillText('SCOOPING FUEL — FLY SLOW', 700, 48);
   }
   // The chart race, always in reach: your flags, Vane's flags, worlds dark.
   const race = raceCount(state.world);
-  const chartedLine = `CHARTED ${chartedCount(state.world)} / 8 WORLDS · SPEED ${Math.round(speedOf(ship))} · `;
+  const unverified = unverifiedCount(state.world);
+  const chartedLine = `CHARTED ${chartedCount(state.world)} / 12 WORLDS · SPEED ${Math.round(speedOf(ship))} · `;
   ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
   const rx = 316 + ctx.measureText(chartedLine).width;
   ctx.fillStyle = PALETTE.gold;
@@ -84,6 +86,11 @@ export function drawHud(ctx, state) {
   const vaneW = ctx.measureText(` · VANE ${race.vanes}`).width;
   ctx.fillStyle = PALETTE.dim;
   ctx.fillText(` · ${race.dark} DARK`, rx + youW + vaneW, 48);
+  if (unverified > 0) {
+    const darkW = ctx.measureText(` · ${race.dark} DARK`).width;
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillText(` · ${unverified} UNVERIFIED ⚑`, rx + youW + vaneW + darkW, 48);
+  }
   if (!ship.scoop) {
     ctx.fillStyle = PALETTE.coral;
     ctx.textAlign = 'right';
@@ -109,7 +116,7 @@ export function drawTargetPanel(ctx, state) {
   const body = near.body;
   ctx.fillStyle = PALETTE.dim;
   ctx.font = FONT.tiny;
-  ctx.fillText(near.type === 'planet' ? 'WORLD IN RANGE' : near.type === 'derelict' ? 'DERELICT IN RANGE' : 'STATION', 26, 88);
+  ctx.fillText(near.type === 'planet' ? 'WORLD IN RANGE' : near.type === 'derelict' ? 'DERELICT IN RANGE' : near.type === 'encounter' ? 'ENCOUNTER IN RANGE' : 'STATION', 26, 88);
   ctx.fillStyle = PALETTE.ink;
   ctx.font = FONT.head;
   ctx.fillText(body.name, 26, 110);
@@ -117,17 +124,21 @@ export function drawTargetPanel(ctx, state) {
   ctx.fillStyle = PALETTE.dim;
   ctx.fillText(`range ${Math.max(0, Math.round(near.dist))}`, 26, 130);
   if (near.type === 'planet') {
-    ctx.fillText(`class ${body.kind} · survey value ${body.value} data`, 26, 148);
+    ctx.fillText(`class ${body.kind} · survey value ${shownValue(body)} data`, 26, 148);
     if (body.charted && body.chartedBy === 'vane' && !body.verified) {
       ctx.fillStyle = PALETTE.coral;
-      ctx.fillText(`Vane filed this first — ${body.traits.join(' · ')}`, 26, 168);
+      ctx.fillText(`Vane filed this first — ${shownTraits(body).join(' · ')}`, 26, 168);
       ctx.fillStyle = PALETTE.dim;
       ctx.font = FONT.tiny;
-      ctx.fillText('Her chart is public. Verify it for half data,', 26, 188);
-      ctx.fillText('or land now — samples still pay full.', 26, 204);
+      ctx.fillText('Her filing is UNVERIFIED. Verify for half data —', 26, 188);
+      ctx.fillText('or catch her error: full data, your flag.', 26, 204);
+      if (state.refits.owned.has('scanner') && body.chartError) {
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fillText('Deep scan: her filing smells wrong.', 26, 220);
+      }
       ctx.fillStyle = PALETTE.mint;
       ctx.font = FONT.small;
-      ctx.fillText(body.landable ? 'E — verify (half data) · F — land the rover' : 'E — verify (half data) · F — scoop', 26, 240);
+      ctx.fillText(body.landable ? 'E — verify · F — land the rover' : 'E — verify · F — scoop', 26, 240);
     } else if (body.charted) {
       ctx.fillStyle = PALETTE.gold;
       ctx.fillText(body.traits.join(' · '), 26, 168);
@@ -156,9 +167,15 @@ export function drawTargetPanel(ctx, state) {
   } else if (near.type === 'derelict') {
     ctx.fillStyle = body.salvaged ? PALETTE.faint : PALETTE.coral;
     ctx.fillText(body.salvaged ? 'Stripped. Nothing left but the dark.' : 'F — dock and salvage one compartment', 26, 152);
+  } else if (near.type === 'encounter') {
+    ctx.fillStyle = PALETTE.mint;
+    ctx.fillText(body.kind === 'hauler' ? 'F — answer the distress ping' : 'F — dock and hear it out', 26, 152);
+    ctx.fillStyle = PALETTE.faint;
+    ctx.font = FONT.tiny;
+    ctx.fillText('Every encounter changes the next move.', 26, 170);
   } else {
     ctx.fillStyle = PALETTE.mint;
-    ctx.fillText(chartedCount(state.world) >= 8 ? 'F — hand in the finished chart' : `Chart ${8 - chartedCount(state.world)} more worlds, then return`, 26, 152);
+    ctx.fillText(chartedCount(state.world) >= 12 ? 'F — hand in the finished chart' : `Chart ${12 - chartedCount(state.world)} more worlds, then return`, 26, 152);
   }
 }
 
@@ -244,7 +261,7 @@ export function drawMinimap(ctx, state) {
   const y = VIEW.height - 168;
   const size = 156;
   panel(ctx, x, y, size, size);
-  const scale = size / 5400;
+  const scale = size / 5600;
   const mx = (wx) => x + wx * scale;
   const my = (wy) => y + wy * scale;
   ctx.fillStyle = '#ffd76e';
@@ -271,6 +288,13 @@ export function drawMinimap(ctx, state) {
     if (derelict.salvaged) continue;
     ctx.fillStyle = PALETTE.coral;
     ctx.fillRect(mx(derelict.x) - 2, my(derelict.y) - 2, 4, 4);
+  }
+  for (const encounter of state.world.encounters) {
+    if (encounter.resolved) continue;
+    ctx.fillStyle = PALETTE.mint;
+    ctx.beginPath();
+    ctx.arc(mx(encounter.x), my(encounter.y), 2.6, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.strokeStyle = 'rgba(255,130,90,0.5)';
   ctx.beginPath();
@@ -350,7 +374,7 @@ export function drawChart(ctx, state) {
   const mapY = 92;
   const mapSize = 560;
   panel(ctx, mapX, mapY, mapSize, mapSize);
-  const scale = mapSize / 5400;
+  const scale = mapSize / 5600;
   const mx = (wx) => mapX + wx * scale;
   const my = (wy) => mapY + wy * scale;
   const cx = mx(STAR.x);
@@ -468,6 +492,25 @@ export function drawChart(ctx, state) {
     ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
     ctx.fillText(derelict.name, mx(derelict.x), my(derelict.y) + 18);
   }
+  // The flare front and the encounters wait on the same chart.
+  ctx.strokeStyle = 'rgba(255,190,90,0.6)';
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  ctx.arc(mx(state.world.flare.x), my(state.world.flare.y), state.world.flare.radius * scale, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255,205,110,0.95)';
+  ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText('FLARE FRONT', mx(state.world.flare.x), my(state.world.flare.y) - state.world.flare.radius * scale - 6);
+  for (const encounter of state.world.encounters) {
+    if (encounter.resolved) continue;
+    ctx.fillStyle = PALETTE.mint;
+    ctx.beginPath();
+    ctx.arc(mx(encounter.x), my(encounter.y), 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(encounter.kind === 'hauler' ? 'WREN ⚠' : encounter.name, mx(encounter.x), my(encounter.y) + 18);
+  }
   // Vane on the chart: her position and the course she is burning.
   if (state.rival) {
     const rx = mx(state.rival.x);
@@ -503,29 +546,34 @@ export function drawChart(ctx, state) {
   ctx.font = FONT.head;
   ctx.fillText('ROUTE LEDGER', 654, 122);
   ctx.font = FONT.small;
-  let y = 150;
+  let y = 146;
   const sorted = state.world.planets.slice().sort((a, b) => distance(state.ship, a) - distance(state.ship, b));
   for (const planet of sorted) {
     const d = Math.round(distance(state.ship, planet));
     const reach = d < fuelRangePixels(state.ship);
     const vanes = planet.chartedBy === 'vane';
     ctx.fillStyle = vanes ? PALETTE.coral : planet.charted ? PALETTE.gold : PALETTE.ink;
-    ctx.fillText(`${vanes ? '⚑' : planet.charted ? '✓' : '○'} ${planet.name} — ${planet.kind}, ${planet.value} data${vanes && !planet.verified ? " · Vane's" : ''}`, 654, y);
+    ctx.fillText(`${vanes ? '⚑' : planet.charted ? '✓' : '○'} ${planet.name} — ${planet.kind}, ${shownValue(planet)} data${vanes && !planet.verified ? ' · UNVERIFIED' : planet.corrected ? ' · corrected' : ''}`, 654, y);
     ctx.fillStyle = reach ? PALETTE.mint : PALETTE.coral;
     ctx.fillText(reach ? `in fuel range · ${d.toLocaleString('en-US')} out` : `BEYOND FUEL · ${d.toLocaleString('en-US')} out`, 950, y);
-    y += 20;
+    y += 17;
     if (planet.charted) {
-      ctx.fillStyle = PALETTE.faint;
+      ctx.fillStyle = vanes && !planet.verified ? PALETTE.coral : PALETTE.faint;
       ctx.font = FONT.tiny;
-      ctx.fillText(planet.traits.join(' · '), 674, y);
+      ctx.fillText(shownTraits(planet).join(' · '), 674, y);
       ctx.font = FONT.small;
-      y += 15;
+      y += 12;
     }
   }
   const race = raceCount(state.world);
+  const unverified = unverifiedCount(state.world);
   ctx.fillStyle = PALETTE.coral;
   ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText(`CHART RACE — YOU ${race.yours} · VANE ${race.vanes} · ${race.dark} DARK · ${rivalStatus(state.rival, state.world)}`, 654, y + 14);
+  ctx.fillText(`CHART RACE — YOU ${race.yours} · VANE ${race.vanes} · ${race.dark} DARK · ${unverified} UNVERIFIED · ${rivalStatus(state.rival, state.world)}`, 654, y + 12);
+  y += 30;
+  ctx.fillStyle = PALETTE.dim;
+  ctx.font = FONT.tiny;
+  ctx.fillText('Her surge filings lie: verify a ⚑ world to expose the error — full data, your flag. Flare front: scans ×2, hull cooks.', 654, y);
   ctx.font = FONT.small;
   ctx.fillStyle = PALETTE.dim;
   ctx.fillText('Your scans carry: Vane hears every sweep and races it. Refuel: scoop Thistledown,', 654, y + 34);
@@ -636,6 +684,51 @@ export function drawSalvage(ctx, state) {
   ctx.fillText(salvage.picked === -1 ? 'The dark keeps its secrets until you choose.' : 'F or ESC — cast off', VIEW.width / 2, 552);
 }
 
+/** An encounter docked: a named meeting, two choices, no third option. */
+export function drawEncounterModal(ctx, state) {
+  const encounter = state.encounter;
+  const def = ENCOUNTERS[encounter.encounter.kind];
+  ctx.fillStyle = 'rgba(3,6,14,0.72)';
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+  panel(ctx, 240, 162, 800, 428);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PALETTE.mint;
+  ctx.font = FONT.tiny;
+  ctx.fillText('ENCOUNTER — THE ROUTE ANSWERS BACK', VIEW.width / 2, 196);
+  ctx.fillStyle = PALETTE.ink;
+  ctx.font = '700 28px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(def.title, VIEW.width / 2, 230);
+  ctx.font = FONT.small;
+  ctx.fillStyle = PALETTE.dim;
+  wrapText(ctx, def.hail, VIEW.width / 2, 256, 700, 19);
+  state.encounterButtons = [];
+  def.choices.forEach((choice, i) => {
+    const x = 300 + i * 360;
+    const y = 330;
+    const picked = encounter.picked === i;
+    const dimmed = encounter.picked !== -1 && !picked;
+    ctx.fillStyle = picked ? 'rgba(10,50,36,0.95)' : dimmed ? 'rgba(10,16,30,0.6)' : 'rgba(16,26,48,0.95)';
+    ctx.strokeStyle = picked ? PALETTE.mint : PALETTE.panelEdge;
+    ctx.lineWidth = picked ? 2.4 : 1.4;
+    ctx.beginPath();
+    ctx.roundRect(x, y, 320, 150, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = dimmed ? PALETTE.faint : PALETTE.ink;
+    ctx.font = '700 26px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(String(i + 1), x + 160, y + 40);
+    ctx.font = FONT.head;
+    wrapText(ctx, choice.label, x + 160, y + 72, 290, 20);
+    ctx.font = FONT.small;
+    ctx.fillStyle = PALETTE.dim;
+    wrapText(ctx, choice.detail, x + 160, y + 104, 290, 18);
+    state.encounterButtons.push({ x, y, w: 320, h: 150, index: i });
+  });
+  ctx.font = FONT.small;
+  ctx.fillStyle = encounter.picked === -1 ? PALETTE.faint : PALETTE.mint;
+  ctx.fillText(encounter.picked === -1 ? 'Keys 1/2 or click — the choice is the route.' : 'F or ESC — cast off', VIEW.width / 2, 552);
+}
+
 function wrapText(ctx, text, cx, y, maxWidth, lineHeight) {
   const words = text.split(' ');
   let line = '';
@@ -705,7 +798,7 @@ export function drawTitle(ctx, state) {
   ctx.fillText('LAST LIGHT SURVEY', VIEW.width / 2, 216);
   ctx.font = FONT.head;
   ctx.fillStyle = PALETTE.dim;
-  ctx.fillText('Chart eight worlds before Captain Vane does. Bring the chart home by Sol 12.', VIEW.width / 2, 254);
+  ctx.fillText('Chart twelve worlds before Captain Vane does — or catch her false charts. Home by Sol 12.', VIEW.width / 2, 254);
   panel(ctx, 390, 290, 500, 196);
   ctx.textAlign = 'left';
   ctx.font = FONT.small;
@@ -713,6 +806,7 @@ export function drawTitle(ctx, state) {
     'W thrust · A/D turn · SHIFT boost · S brake — drift is real',
     'E scan a world · F land, dock, scoop · M chart · TAB refits',
     'Every sweep carries: Vane hears your scans and races them.',
+    'Her surge filings lie — verify a ⚑ world, expose the error, take the flag.',
     'Fuel is a route, not a meter: chain stops, skim the giant,',
     'bend for Anchorage orders, beat the O2 clock on the surface.',
   ];
