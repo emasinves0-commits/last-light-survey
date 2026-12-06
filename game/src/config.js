@@ -2,7 +2,7 @@
 // Every number the game balances on lives here so the rules files stay readable.
 
 export const VIEW = { width: 1280, height: 720 };
-export const WORLD = { width: 5200, height: 5200, seed: 20261204 };
+export const WORLD = { width: 5600, height: 5600, seed: 20261204 };
 
 export const SHIP = {
   thrust: 260,          // px/s^2 at full burn
@@ -51,7 +51,7 @@ export const ROUTE = {
 
 export const UPGRADES = [
   { id: 'tank',    name: 'Long Tank',      cost: 30, blurb: '+45 fuel capacity' },
-  { id: 'scanner', name: 'Deep Scanner',   cost: 25, blurb: '+140 scan range, faster scans' },
+  { id: 'scanner', name: 'Deep Scanner',   cost: 25, blurb: '+140 scan range, faster scans, smells Vane’s false filings' },
   { id: 'plating', name: 'Storm Plating',  cost: 35, blurb: '+30 hull, storm damage halved' },
   { id: 'jets',    name: 'Rover Jets',     cost: 20, blurb: '+25s surface O2, stronger jump' },
 ];
