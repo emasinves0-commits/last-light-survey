@@ -1,5 +1,6 @@
-// The Kestrel system: one star, eight worlds worth reaching, three derelicts,
-// an asteroid belt and a drifting storm front. Built once from the seed.
+// The Kestrel system: one star, twelve worlds worth reaching, three derelicts,
+// an asteroid belt, a drifting storm front and a solar flare front that
+// crosses the outer routes. Built once from the seed.
 
 import { WORLD } from './config.js';
 import { makeRng, rngRange, rngShuffle } from './random.js';
@@ -26,6 +27,14 @@ const PLANET_DEFS = [
     traits: ['iron sands', 'old beacon', 'magnetic dust'], value: 90, landable: true, sample: 'psalm iron' },
   { name: 'Mothlight',   kind: 'crystal', orbit: 2480, radius: 36, speed: 0.004, hue: ['#f3e8ff', '#9a6fe0', '#2c1454'],
     traits: ['crystal forests', 'singing caves', 'rich veins'], value: 110, landable: true, sample: 'moth crystal' },
+  { name: 'Tidevault',   kind: 'ocean',   orbit: 760,  radius: 34, speed: 0.019, hue: ['#d8f6ff', '#3d9fd8', '#123a6e'],
+    traits: ['tidal vaults', 'rich reefs', 'bright shallows'], value: 45, landable: true,  sample: 'vault pearl' },
+  { name: 'Low Chorus',  kind: 'jungle',  orbit: 1260, radius: 40, speed: 0.0125, hue: ['#e4ffd0', '#57b84a', '#14401c'],
+    traits: ['singing canopy', 'spore drift', 'buried ruins'], value: 60, landable: true,  sample: 'chorus seed' },
+  { name: 'Embercrown',  kind: 'volcanic', orbit: 2120, radius: 44, speed: 0.0058, hue: ['#ffe2b0', '#e07a2e', '#571f08'],
+    traits: ['crown caldera', 'rich veins', 'ash storms'], value: 85, landable: true,  sample: 'crown ember' },
+  { name: 'Glassreach',  kind: 'crystal', orbit: 2680, radius: 33, speed: 0.0034, hue: ['#eafcff', '#7fd4e8', '#1c3a5e'],
+    traits: ['glass plains', 'singing caves', 'old beacon'], value: 125, landable: true, sample: 'reach glass' },
 ];
 
 const DERELICT_DEFS = [
@@ -44,6 +53,8 @@ export function buildWorld() {
     charted: false,
     chartedBy: null, // 'you' once the Meridian files it, 'vane' if she files first
     verified: false, // player re-scan of a Vane-filed world (pays half data)
+    chartError: null, // Vane's sloppy filing: { kind, filed, truth } until exposed
+    corrected: false, // her error exposed: the world re-files under your flag
     landed: false,
     samplesTaken: 0,
     featureSeed: Math.floor(rng() * 1e9),
@@ -61,7 +72,16 @@ export function buildWorld() {
   }));
   const belt = { inner: 1520, outer: 1600 };
   const storm = { x: STAR.x - 1500, y: STAR.y + 900, radius: 520, vx: 14, vy: -9 };
-  const world = { planets, derelicts, belt, storm, time: 0 };
+  // A solar flare front: a bright band that sweeps the outer system. Inside
+  // it scans run twice as fast and the hull cooks — a route decision, not
+  // scenery. Three encounters wait on the routes between worlds.
+  const flare = { x: STAR.x + 1900, y: STAR.y - 1500, radius: 640, vx: -11, vy: 7 };
+  const encounters = [
+    { id: 'buoy', kind: 'buoy', name: 'Kestrel Buoy 7', x: STAR.x - 700, y: STAR.y - 1150, radius: 22, resolved: false },
+    { id: 'wren', kind: 'hauler', name: 'Hauler Wren', x: STAR.x + 1350, y: STAR.y + 1050, radius: 26, resolved: false },
+    { id: 'choir', kind: 'choir', name: 'Choir Relay', x: STAR.x - 1850, y: STAR.y + 650, radius: 22, resolved: false },
+  ];
+  const world = { planets, derelicts, belt, storm, flare, encounters, time: 0 };
   placePlanets(world, 0);
   return world;
 }
@@ -98,6 +118,11 @@ export function placePlanets(world, dt) {
   storm.y += storm.vy * dt;
   if (storm.x < 500 || storm.x > WORLD.width - 500) storm.vx *= -1;
   if (storm.y < 500 || storm.y > WORLD.height - 500) storm.vy *= -1;
+  const flare = world.flare;
+  flare.x += flare.vx * dt;
+  flare.y += flare.vy * dt;
+  if (flare.x < 700 || flare.x > WORLD.width - 700) flare.vx *= -1;
+  if (flare.y < 700 || flare.y > WORLD.height - 700) flare.vy *= -1;
 }
 
 export function distance(a, b) {
@@ -115,6 +140,11 @@ export function nearestBody(world, ship, maxDist) {
     const d = distance(ship, derelict) - derelict.radius;
     if (d < bestDist) { best = { type: 'derelict', body: derelict }; bestDist = d; }
   }
+  for (const encounter of world.encounters) {
+    if (encounter.resolved) continue;
+    const d = distance(ship, encounter) - encounter.radius;
+    if (d < bestDist) { best = { type: 'encounter', body: encounter }; bestDist = d; }
+  }
   const ds = distance(ship, STATION) - STATION.radius;
   if (ds < bestDist) { best = { type: 'station', body: STATION }; bestDist = ds; }
   return best ? { ...best, dist: bestDist } : null;
@@ -122,6 +152,11 @@ export function nearestBody(world, ship, maxDist) {
 
 export function inStorm(world, pos) {
   return distance(pos, world.storm) < world.storm.radius;
+}
+
+/** Inside the flare front: scans answer twice as fast, hull cooks slowly. */
+export function inFlare(world, pos) {
+  return distance(pos, world.flare) < world.flare.radius;
 }
 
 export function inBelt(world, pos) {
