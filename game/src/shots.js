@@ -1,47 +1,50 @@
-// Screenshot scenes behind ?shot=orbit|surface|chart|salvage. Each one puts
+// Screenshot scenes behind ?shot=orbit|surface|chart|encounter. Each one puts
 // the real game into a real mid-expedition moment — same rules, same code,
 // staged so the frame shows what a player actually sees at that point.
 
 import { flyShip } from './ship.js';
 import { makeSurface, groundHeight } from './surface.js';
-import { openSalvage } from './salvage.js';
 import { refreshOrders } from './contracts.js';
 import { addStop, homeStop } from './route.js';
+import { openEncounter } from './encounters.js';
 
 function seedExpedition(state) {
   const { world, ship } = state;
   const byName = (name) => world.planets.find((p) => p.name === name);
-  // The chart race at Sol 4: the Meridian holds three worlds, Vane two,
-  // three still dark — and she is burning for the giant.
-  for (const name of ['Brinefall', 'Verdigris', 'Cindervault']) {
+  // The false-chart race at Sol 5: the Meridian holds four worlds, Vane
+  // three — two of her filings unverified, and the Iron Psalm one is a
+  // lie she rushed in a surge. Five worlds still dark.
+  for (const name of ['Brinefall', 'Verdigris', 'Cindervault', 'Tidevault']) {
     byName(name).charted = true;
     byName(name).chartedBy = 'you';
   }
-  for (const name of ['Hollowmere', 'Iron Psalm']) {
+  for (const name of ['Hollowmere', 'Iron Psalm', 'Low Chorus']) {
     byName(name).charted = true;
     byName(name).chartedBy = 'vane';
   }
+  byName('Hollowmere').verified = true; // checked: her filing holds
+  byName('Iron Psalm').chartError = { kind: 'trait', filed: 'rich veins', truth: 'magnetic dust' };
   byName('Verdigris').landed = true;
   state.rival.target = byName('Thistledown');
   state.rival.mode = 'fly';
   ship.fuel = 47;
   ship.hull = 82;
   ship.ore = 36;
-  ship.data = 292;
+  ship.data = 341;
   ship.artifacts = [world.derelicts[0].artifact];
   world.derelicts[0].salvaged = true;
-  state.sol = 4;
+  state.sol = 5;
   state.samplesLanded = 5;
   state.samplesByType = { 'spore amber': 2, 'reef core': 3 };
   // Orders mid-flight: the sample order one amber short, the artifact
   // order waiting on the dock, the chart order live against Vane.
   refreshOrders(state);
   state.log = [
-    { sol: 2, text: 'Charted Brinefall — +40 data. Race: you 1, Vane 0.', kind: 'find' },
-    { sol: 3, text: 'Vane filed Hollowmere first — her flag, half data for us.', kind: 'warn' },
-    { sol: 3, text: 'Verdigris rover: 2 spore amber aboard.', kind: 'find' },
+    { sol: 3, text: 'Verified Hollowmere: her filing holds — +27 data (half).', kind: 'find' },
+    { sol: 4, text: 'Vane rushed Iron Psalm in a surge — filing unverified. Surge filings lie.', kind: 'warn' },
     { sol: 4, text: "Cartographer vault: brass astrolabe secured.", kind: 'find' },
-    { sol: 4, text: 'Your sweep carries: Vane is burning for Thistledown.', kind: 'warn' },
+    { sol: 5, text: 'Buoy 7 pinging off the bow — chart cache or battery, our pick.', kind: 'note' },
+    { sol: 5, text: 'Your sweep carries: Vane is burning for Thistledown.', kind: 'warn' },
   ];
   return byName;
 }
@@ -67,22 +70,30 @@ function stageOrbit(state) {
   state.scanner.progress = 0.62;
   state.scanner.active = true;
   state.near = { type: 'planet', body: giant, dist: 215 };
-  state.banner = { text: 'SLINGSHOT +22% — BUT VANE HEARD YOUR SWEEP', until: state.time + 999 };
-  // Vane in frame: the Pale Ledger burning for the same giant, her dashed
-  // course crossing the Meridian's slingshot arc. Camera shifted so the
-  // giant clears the orders panel.
+  state.banner = { text: 'SLINGSHOT +22% — VANE IS FILING THISTLEDOWN · HER SURGE FILINGS LIE', until: state.time + 999 };
+  // Buoy 7 in frame: the encounter waiting on this route.
+  const buoy = state.world.encounters.find((e) => e.kind === 'buoy');
+  buoy.x = ship.x + 330;
+  buoy.y = ship.y + 190;
+  // The flare front washing over the giant: scans run hot here.
+  state.world.flare.x = giant.x + 260;
+  state.world.flare.y = giant.y - 320;
+  // Vane in frame: the Pale Ledger already filing the same giant in a
+  // surge — her scan arc racing the Meridian's sweep, error-prone and
+  // proud of it. Camera shifted so the giant clears the orders panel.
   const rival = state.rival;
-  rival.x = ship.x - 60;
-  rival.y = ship.y + 310;
+  rival.x = giant.x - 190;
+  rival.y = giant.y + 210;
   rival.target = giant;
-  rival.mode = 'fly';
+  rival.mode = 'scan';
+  rival.scanProgress = 0.62;
   rival.surgeUntil = state.time + 999;
   rival.angle = Math.atan2(giant.y - rival.y, giant.x - rival.x);
-  rival.vx = Math.cos(rival.angle) * 360;
-  rival.vy = Math.sin(rival.angle) * 360;
+  rival.vx = Math.cos(rival.angle) * 60;
+  rival.vy = Math.sin(rival.angle) * 60;
   rival.trail = [];
   for (let i = 12; i >= 1; i -= 1) {
-    rival.trail.push({ x: rival.x - rival.vx * i * 0.09, y: rival.y - rival.vy * i * 0.09 });
+    rival.trail.push({ x: rival.x - Math.cos(rival.angle) * 330 * i * 0.09, y: rival.y - Math.sin(rival.angle) * 330 * i * 0.09 });
   }
   state.shotCameraOffset = { x: 210, y: 70 };
   const ice = byName('Pale Anvil');
@@ -95,10 +106,10 @@ function stageOrbit(state) {
 
 function stageSurface(state) {
   const byName = seedExpedition(state);
-  const planet = byName('Verdigris');
+  // Iron Psalm: landed on Vane's unverified flag. Her chart said rich
+  // veins — the rover's sensors say the ground disagrees.
+  const planet = byName('Iron Psalm');
   const surface = makeSurface(planet, 0);
-  // Rover between the lander and the next spore amber, clear of hazards:
-  // lander left, rover centre, the order's third amber ahead in one frame.
   let roverX = surface.samples[1].x - 260;
   while (surface.hazards.some((h) => roverX > h.x - 90 && roverX < h.x + h.w + 90)) roverX -= 60;
   surface.rover.x = roverX;
@@ -109,7 +120,12 @@ function stageSurface(state) {
   surface.rover.vx = 90;
   state.surface = surface;
   state.mode = 'surface';
-  state.banner = { text: 'VERDIGRIS — 2 SPORE AMBER ABOARD · ORDER NEEDS ONE MORE', until: state.time + 999 };
+  state.banner = { text: "IRON PSALM — HER CHART SAID RICH VEINS · THE GROUND DISAGREES", until: state.time + 999 };
+  state.log = [
+    { sol: 4, text: 'Vane rushed Iron Psalm in a surge — filing unverified.', kind: 'warn' },
+    { sol: 5, text: 'Landed on her flag. Psalm iron pays single ore — no rich veins here.', kind: 'warn' },
+    { sol: 5, text: 'Rover sensors: magnetic dust, not veins. Verify her chart in orbit and take the flag.', kind: 'find' },
+  ];
 }
 
 function stageChart(state) {
@@ -135,26 +151,44 @@ function stageChart(state) {
   state.mode = 'chart';
 }
 
-function stageSalvage(state) {
-  seedExpedition(state);
-  const derelict = state.world.derelicts[2];
-  state.ship.x = derelict.x + 90;
-  state.ship.y = derelict.y + 30;
-  state.salvage = openSalvage(derelict);
-  const vaultIndex = derelict.compartments.findIndex((c) => c.kind === 'artifact');
-  state.salvage.picked = vaultIndex;
-  derelict.salvaged = true;
-  state.salvage.result = derelict.compartments[vaultIndex];
-  state.ship.artifacts.push(derelict.artifact);
-  state.near = { type: 'derelict', body: derelict, dist: 40 };
-  state.shotCameraOffset = { x: 190, y: 232 };
-  state.mode = 'salvage';
+function stageEncounter(state) {
+  const byName = seedExpedition(state);
+  // Just after the payoff: her Iron Psalm lie exposed, race flipped — and
+  // now the Hauler Wren is pinging distress off the route home. The
+  // encounter modal is the decision: burn fuel to tow her, or fly on.
+  const planet = byName('Iron Psalm');
+  planet.verified = true;
+  planet.corrected = true;
+  planet.chartedBy = 'you';
+  planet.chartError = null;
+  state.ship.data = 456;
+  state.ship.fuel = 38;
+  const wren = state.world.encounters.find((e) => e.kind === 'hauler');
+  state.ship.x = wren.x - 120;
+  state.ship.y = wren.y + 60;
+  state.ship.angle = Math.atan2(wren.y - state.ship.y, wren.x - state.ship.x);
+  state.near = { type: 'encounter', body: wren, dist: 90 };
+  state.encounter = openEncounter(wren);
+  const moth = byName('Mothlight');
+  state.rival.target = moth;
+  state.rival.mode = 'fly';
+  state.rival.x = wren.x + 700;
+  state.rival.y = wren.y - 500;
+  state.banner = null;
+  state.log = [
+    { sol: 5, text: 'Exposed Vane’s false chart on Iron Psalm: she filed “rich veins” — the truth is magnetic dust.', kind: 'find' },
+    { sol: 5, text: '+115 data (full + exposure bonus). Race flips: you 5, Vane 2.', kind: 'find' },
+    { sol: 5, text: 'Distress ping: Hauler Wren, drive dead, drifting for the belt. Tow her for 15 fuel — we hold 38.', kind: 'warn' },
+  ];
+  refreshOrders(state);
+  state.shotCameraOffset = { x: 40, y: 0 };
+  state.mode = 'encounter';
 }
 
 export function stageShot(name, state) {
   if (name === 'surface') stageSurface(state);
   else if (name === 'chart') stageChart(state);
-  else if (name === 'salvage') stageSalvage(state);
+  else if (name === 'encounter') stageEncounter(state);
   else stageOrbit(state);
   state.shotMode = true;
 }
