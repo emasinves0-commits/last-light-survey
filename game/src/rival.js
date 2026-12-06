@@ -2,10 +2,12 @@
 // twelve-sol window, charting worlds for her own chart — and every sweep
 // the Meridian fires carries. Start a scan and Vane hears it: she surges,
 // and if your world is worth more than hers she races you to it. Break off
-// a scan and she finishes it under her own flag. Worlds she files first
-// stay landable, but verifying her chart pays half data. The race is the
-// route decision: go far and race her, or play safe and watch her take
-// the prizes.
+// a scan and she finishes it under her own flag. But her speed betrays
+// her: a filing she rushed in a surge is often WRONG — a trait she never
+// measured, a value she inflated. Trust her flag and verify at half data,
+// or catch the lie: expose a false chart and the world re-files under
+// YOUR flag at full data plus an exposure bonus, and the race flips.
+// The faster she files, the more she errs. That is the route decision.
 
 import { distance, STATION } from './world.js';
 
@@ -19,7 +21,51 @@ export const RIVAL = {
   scanSeconds: 15,
   surgeSeconds: 20,
   restSeconds: 72, // she files, refuels and re-plots before the next burn
+  calmErrorChance: 0.25, // a filing at cruise speed is usually honest
+  surgeErrorChance: 0.6, // a filing rushed in a surge is often a lie
+  exposureBonus: 25, // data Anchorage pays for catching her false chart
 };
+
+const LIE_TRAITS = ['rich veins', 'calm seas', 'buried ruins', 'volatile ice'];
+
+/**
+ * Roll the error in a filing Vane just made. A surge filing lies more
+ * often — her speed is her weakness. Returns null for an honest chart,
+ * or { kind: 'trait', filed, truth } / { kind: 'value', filed, truth }.
+ * `rand` is injectable so tests can force each outcome.
+ */
+export function rollChartError(planet, surging, rand = Math.random) {
+  const chance = surging ? RIVAL.surgeErrorChance : RIVAL.calmErrorChance;
+  if (rand() >= chance) return null;
+  if (rand() < 0.55) {
+    const lies = LIE_TRAITS.filter((t) => !planet.traits.includes(t));
+    const filed = lies[Math.floor(rand() * lies.length)] || 'rich veins';
+    const truth = planet.traits[planet.traits.length - 1];
+    return { kind: 'trait', filed, truth };
+  }
+  return { kind: 'value', filed: planet.value + 30, truth: planet.value };
+}
+
+/** The traits a player reads: Vane's filing until it is verified. */
+export function shownTraits(planet) {
+  if (planet.chartedBy === 'vane' && !planet.verified && planet.chartError?.kind === 'trait') {
+    return [...planet.traits.slice(0, -1), planet.chartError.filed];
+  }
+  return planet.traits;
+}
+
+/** The survey value a player reads: her inflated figure until verified. */
+export function shownValue(planet) {
+  if (planet.chartedBy === 'vane' && !planet.verified && planet.chartError?.kind === 'value') {
+    return planet.chartError.filed;
+  }
+  return planet.value;
+}
+
+/** Vane filings nobody has checked yet — each one might be a lie. */
+export function unverifiedCount(world) {
+  return world.planets.filter((p) => p.chartedBy === 'vane' && !p.verified).length;
+}
 
 /** A fresh rival, undocked at Anchorage and already choosing a world. */
 export function makeRival() {
@@ -134,11 +180,14 @@ export function updateRival(rival, world, dt, time) {
     if (rival.scanProgress >= 1) {
       target.charted = true;
       target.chartedBy = 'vane';
+      // Her speed betrays her: a filing rushed inside a surge window is
+      // far more likely to carry an error nobody has caught yet.
+      target.chartError = rollChartError(target, time < rival.surgeUntil);
       rival.scanProgress = 0;
       rival.mode = 'rest';
       rival.restUntil = time + RIVAL.restSeconds;
       rival.target = null;
-      events.push({ kind: 'filed', planet: target });
+      events.push({ kind: 'filed', planet: target, surging: time < rival.surgeUntil });
     }
   } else if (rival.mode === 'scan') {
     rival.mode = 'fly';
@@ -173,7 +222,7 @@ export function rivalStatus(rival, world) {
   if (!rival.target) return 'VANE — CHART COMPLETE';
   const dist = Math.round(distance(rival, rival.target));
   if (rival.mode === 'scan') {
-    return `VANE SCANNING ${rival.target.name.toUpperCase()} · ${Math.round(rival.scanProgress * 100)}%`;
+    return `VANE FILING ${rival.target.name.toUpperCase()} ${Math.round(rival.scanProgress * 100)}%`;
   }
   return `VANE → ${rival.target.name.toUpperCase()} · ${dist.toLocaleString('en-US')} OUT`;
 }
